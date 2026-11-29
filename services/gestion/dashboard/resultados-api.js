@@ -683,7 +683,14 @@ async function obtenerHistorico({ businessId, sucursal }) {
   const c = cacheHistorico.get(clave);
   if (c && Date.now() - c.t < 3_600_000) return c.r;
   const lugar = filtroSucursalSql("v", businessId, sucursal);
-  const [filas, ipc] = await Promise.all([
+  // «Anual histórico» hasta hoy, todo real (Diego 29/11/2026): del mes en curso, cada año hasta el
+  // mismo día que el último con ventas de este año.
+  const hoy = new Date(Date.now() - 3 * 3_600_000);
+  const anioHoy = hoy.getUTCFullYear(), mesHoy = hoy.getUTCMonth() + 1;
+  const u = await db.one(sql`SELECT EXTRACT(DAY FROM MAX(v.fecha))::int AS d FROM gestion_ventas v
+    WHERE ${lugar} AND v.fecha >= make_date(${anioHoy}::int, ${mesHoy}::int, 1) AND v.fecha < now() + interval '1 day'`);
+  const hastaDia = u?.d ?? 0;
+  const [filas, ipc, parcial] = await Promise.all([
     db.many(sql`
       SELECT anio, mes, SUM(t)::float8 AS ventas, COUNT(*)::int AS tickets, SUM(c)::int AS cubiertos FROM (
         SELECT EXTRACT(YEAR FROM v.fecha)::int AS anio, EXTRACT(MONTH FROM v.fecha)::int AS mes, v.fecha::date, v.comprobant,
@@ -693,8 +700,24 @@ async function obtenerHistorico({ businessId, sucursal }) {
         GROUP BY 1, 2, 3, 4) x
       GROUP BY 1, 2 ORDER BY 1, 2`),
     require('../ipc').nivelesIpc().catch(() => ({ disponible: false })),
+    hastaDia ? db.many(sql`
+      SELECT anio, SUM(t)::float8 AS ventas, COUNT(*)::int AS tickets, SUM(c)::int AS cubiertos FROM (
+        SELECT EXTRACT(YEAR FROM v.fecha)::int AS anio, v.fecha::date, v.comprobant,
+               SUM(COALESCE(v."importeManual", v.importe)) AS t, SUM(${CUBIERTOS}) AS c
+        FROM gestion_ventas v
+        WHERE ${lugar} AND EXTRACT(MONTH FROM v.fecha) = ${mesHoy}::int AND EXTRACT(DAY FROM v.fecha) <= ${hastaDia}::int
+          AND v.fecha < now() + interval '1 day' AND v.importe IS NOT NULL AND COALESCE(v."importeManual", v.importe) != 0
+        GROUP BY 1, 2, 3) x
+      GROUP BY 1 ORDER BY 1`) : [],
   ]);
   const hoyNivel = ipc.disponible ? ipc.nivel.get(ipc.hasta) : null;
+  const aHoy = (anio, mes, ventas) => {
+    const k = `${anio}-${String(mes).padStart(2, "0")}`;
+    const nivel = ipc.disponible ? ipc.nivel.get(k > ipc.hasta ? ipc.hasta : k) : null;
+    return nivel ? ventas * (hoyNivel / nivel) : null;
+  };
+  const mesActual = { anio: anioHoy, mes: mesHoy, hastaDia, anios: parcial.map((f) => ({ anio: f.anio, ventas: Number(f.ventas ?? 0),
+    ventasHoy: aHoy(f.anio, mesHoy, Number(f.ventas ?? 0)), tickets: f.tickets ?? 0, cubiertos: f.cubiertos ?? 0 })) };
   const meses = filas.map((f) => {
     const k = `${f.anio}-${String(f.mes).padStart(2, "0")}`;
     // Un mes sin IPC publicado todavía (el en curso) vale como «hoy».
@@ -702,7 +725,7 @@ async function obtenerHistorico({ businessId, sucursal }) {
     const ventas = Number(f.ventas ?? 0);
     return { anio: f.anio, mes: f.mes, ventas, ventasHoy: nivel ? ventas * (hoyNivel / nivel) : null, tickets: f.tickets ?? 0, cubiertos: f.cubiertos ?? 0 };
   });
-  const r = { ipc: ipc.disponible ? { disponible: true, hasta: ipc.hasta } : { disponible: false }, meses };
+  const r = { ipc: ipc.disponible ? { disponible: true, hasta: ipc.hasta } : { disponible: false }, meses, mesActual };
   cacheHistorico.set(clave, { t: Date.now(), r });
   return r;
 }
