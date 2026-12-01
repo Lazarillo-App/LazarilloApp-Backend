@@ -1,0 +1,42 @@
+[
+  {
+    "clave": "2026-11-30-hoy-01",
+    "tipo": "manual_capitulo",
+    "id": "hoy-en-tu-negocio",
+    "grupo": "Recetas",
+    "titulo": "Hoy en tu negocio",
+    "guia_id": "hoy_negocio",
+    "orden": 5,
+    "resumen": "En el Inicio, Lazarillo te avisa lo que cambió en tus compras: qué insumo de tus recetas subió o bajó de precio y qué carga conviene revisar. Cada aviso sale de tus facturas y dice de dónde sale.",
+    "secciones": [
+      {
+        "id": "donde-esta",
+        "titulo": "Dónde está",
+        "texto": "En la compu, **Hoy en tu negocio** es la columna de la derecha del **Inicio**, al lado de los módulos (en pantallas angostas va arriba). En el celular va debajo del saludo, con 3 cambios a la vista y **Ver más** para el resto."
+      },
+      {
+        "id": "cambios-de-precio",
+        "titulo": "Cambios de precio",
+        "texto": "Aparece un insumo cuando el **precio del medio** de tus compras de las **últimas 3 semanas** cambió **10% o más** contra el de las **6 semanas anteriores**, con al menos **2 compras de cada lado**. El precio es por unidad y **con impuestos** (IVA e internos), igual que el costo de tus recetas.\n\nCada aviso dice el precio de antes y el de ahora, cuántas recetas usan el insumo y si alguna es de un plato de tu **Top 20 en ventas** (los últimos 30 días). Primero van los que tocan el Top 20, después las subas y después las bajas.",
+        "tip": "Se usa el precio del medio y no la última compra para que un pico de un día (o una compra por monto en la verdulería) no te haga creer que algo subió."
+      },
+      {
+        "id": "para-revisar",
+        "titulo": "Para revisar",
+        "texto": "Si el mismo insumo tiene **dos compras con el mismo total al centavo** pero con cantidades que son una el doble (o el triple) de la otra, casi seguro la **unidad está mal cargada** en una de esas facturas (por ejemplo, 24 o 48 unidades de leche por la misma plata). Corregila y el precio por unidad, y con él el costo de tus recetas, vuelve a estar bien. Mientras tanto, ese insumo no aparece en Cambios de precio.\n\nLas compras por monto redondo (como $ 4.000 de menta) no cuentan: en la verdulería se pide por plata y el peso cambia."
+      },
+      {
+        "id": "sin-datos",
+        "titulo": "Si todavía no ves nada",
+        "texto": "Sin compras o sin recetas cargadas ves un **ejemplo** atenuado y qué falta para que aparezcan tus avisos. Si tenés datos y nada cambió 10% o más, dice **Todo en orden**."
+      }
+    ]
+  },
+  {
+    "clave": "2026-11-30-hoy-02",
+    "tipo": "cambio",
+    "id": 168,
+    "estado": "en_curso",
+    "nota": "Primera tanda de «Hoy en tu negocio» en el Inicio (opción B): cambios de precio de insumos de recetas (precio del medio 3 semanas vs 6 anteriores, ≥10%, ≥2 compras por lado, con impuestos) y «Para revisar» (mismo total al centavo con cantidades múltiplo). Endpoint GET /api/businesses/:id/hoy (services/hoyEnTuNegocio.js), guía de Anthony hoy_negocio y capítulo del Manual. Falta: Top 20 desfasado (requiere pasar el costo % al servidor, OK pendiente de Diego) y ¿Cubrí el turno? (falta costo hora y ventas en el día)."
+  }
+]
