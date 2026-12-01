@@ -289,6 +289,8 @@ app.use('/api/businesses/:businessId/cucina', require('./routes/cucinaRoutes'));
 app.use('/api/businesses/:businessId/arca', require('./routes/arcaRoutes'));
 app.use('/api/businesses/:businessId/produccion', require('./routes/produccionRoutes'));
 app.use('/api/businesses/:businessId/mantenimiento', require('./routes/mantenimientoRoutes'));
+// Etiquetas: formato por negocio (cualquier impresora, desde el navegador) y registro de impresiones (01/12/2026).
+app.use('/api/businesses/:businessId/etiquetas', require('./routes/etiquetasRoutes'));
 app.use('/api/businesses/:businessId/pulso', pulsoRoutes);
 app.use('/api/businesses/:businessId/kit', kitAppRoutes);
 

@@ -1,4 +1,4 @@
--- 178: conexión con Cucina (cucinago.cloud, usuaria 01/12/2026). POS gastronómico con API REST oficial
+-- 179: conexión con Cucina (cucinago.cloud, usuaria 01/12/2026). POS gastronómico con API REST oficial
 -- (https://cucinago.ar/api, header x-api-key). El cliente carga en Configuración › Conexiones su API Key de
 -- Empresa (o de Sucursal) y elige qué sucursal de Cucina va a este negocio. SOLO lectura: nada sale de
 -- Lazarillo hacia Cucina (la API tiene órdenes y movimientos de stock, que no se usan).
