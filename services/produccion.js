@@ -407,12 +407,18 @@ async function crearTareas(req) {
   return { ids };
 }
 
+/** ¿La tarea es de esta persona? (la tiene a cargo o la cargó). Como en Tareas Operativas: el creador o un admin corrige. */
+const esPropia = (c, t) => Number(t.responsable_user_id) === c.uid || Number(t.creada_por) === c.uid;
+
 async function editarTarea(req) {
-  const c = await contextoDe(req); exigir(c.planifica);
+  const c = await contextoDe(req);
   const id = Number(req.params.id);
   const t = await cargarTarea(id, c.bizId);
   if (!t) fallar(404, 'tarea_no_encontrada');
-  const b = req.body || {};
+  if (!c.planifica && !esPropia(c, t)) fallar(403, 'forbidden', 'Solo quien la hizo, el jefe de cocina, el dueño o el admin');
+  // Quien la hizo (sin ser jefe) solo corrige la fecha y quién la hizo (01/12/2026).
+  const crudo = req.body || {};
+  const b = c.planifica ? crudo : Object.fromEntries(Object.entries(crudo).filter(([k]) => ['fecha', 'responsable_user_id'].includes(k)));
   const set = [], vals = [];
   const poner = (col, v) => { vals.push(v); set.push(`${col} = $${vals.length}`); };
   const cambios = [];
@@ -452,9 +458,10 @@ async function editarTarea(req) {
 }
 
 async function borrarTarea(req) {
-  const c = await contextoDe(req); exigir(c.planifica);
+  const c = await contextoDe(req);
   const t = await cargarTarea(Number(req.params.id), c.bizId);
   if (!t) fallar(404, 'tarea_no_encontrada');
+  if (!c.planifica && !esPropia(c, t)) fallar(403, 'forbidden', 'Solo quien la hizo, el jefe de cocina, el dueño o el admin');
   // Jefe / dueño / admin borran en cualquier estado (se cargó, se hizo o se cambió mal: usuaria
   // 21/11/2026). Borrada, deja de contar en Consumos y en el Panel; queda en el historial.
   const motivo = String(req.body?.motivo || '').trim().slice(0, 200);
@@ -519,6 +526,39 @@ async function copiarSemana(req) {
 }
 
 // ── Detalle y ejecución ──────────────────────────────────────────────────────────────────────
+/**
+ * GET /receta/:insumoId — receta de un elaborado para la calculadora (método de Tareas Operativas, 01/12/2026):
+ * ingredientes con su cantidad (limpia, como en la receta) y la merma por defecto de cada insumo, para mostrar
+ * cuánto pesar en bruto («peso de compra»). Solo lectura; la ven los de cocina.
+ */
+async function recetaCalculadora(req) {
+  const c = await contextoDe(req);
+  const insumoId = Number(req.params.insumoId);
+  const { rows: rec } = await pool.query(
+    `SELECT r.id, COALESCE(i.nombre, r.nombre) AS nombre, r.porciones, COALESCE(r.rendimiento_unidad, 'porcion') AS unidad
+       FROM recetas r LEFT JOIN insumos i ON i.id = r.insumo_id
+      WHERE r.business_id = $1 AND r.insumo_id = $2 AND r.active = TRUE LIMIT 1`, [c.bizId, insumoId]);
+  if (!rec.length) fallar(404, 'receta_no_encontrada', 'Ese elaborado no tiene receta');
+  const { rows: items } = await pool.query(
+    `SELECT ri.id, ri.insumo_id, COALESCE(i.nombre, ri.nombre_insumo_maxi, '(sin nombre)') AS nombre, ri.cantidad, ri.unidad,
+            m.nombre AS merma, m.peso_inicial, m.peso_final
+       FROM receta_items ri LEFT JOIN insumos i ON i.id = ri.insumo_id
+       LEFT JOIN LATERAL (SELECT nombre, peso_inicial, peso_final FROM insumo_mermas WHERE insumo_id = ri.insumo_id
+                           ORDER BY es_default DESC NULLS LAST, id LIMIT 1) m ON TRUE
+      WHERE ri.receta_id = $1 ORDER BY ri.orden NULLS LAST, ri.id`, [rec[0].id]);
+  const pasos = await pasosReceta(c.bizId, insumoId);
+  return {
+    elaborado: { insumo_id: insumoId, nombre: rec[0].nombre, rinde: num(rec[0].porciones), unidad: rec[0].unidad },
+    items: items.map((x) => {
+      const pi = num(x.peso_inicial), pf = num(x.peso_final);
+      const factor = pi > 0 && pf > 0 && pi !== pf ? redondear(pi / pf, 4) : 1;
+      return { id: Number(x.id), insumo_id: x.insumo_id ? Number(x.insumo_id) : null, nombre: x.nombre, cantidad: num(x.cantidad), unidad: x.unidad,
+        merma: factor !== 1 ? x.merma || 'Merma' : null, factor_merma: factor };
+    }),
+    pasos: Array.isArray(pasos?.pasos) ? pasos.pasos : [],
+  };
+}
+
 async function itemsReceta(bizId, insumoId) {
   const { rows } = await pool.query(
     `SELECT ri.id, ri.insumo_id, COALESCE(i.nombre, ri.nombre_insumo_maxi, '(sin nombre)') AS nombre, ri.cantidad, ri.unidad, ri.orden
@@ -576,7 +616,7 @@ async function detalle(req) {
   }
   return {
     tarea: formatoTarea(t), insumos, eventos, receta, etiqueta,
-    puede: { ejecutar: puedeEjecutar(c, t), planificar: c.planifica, decidir: c.decide },
+    puede: { ejecutar: puedeEjecutar(c, t), planificar: c.planifica, decidir: c.decide, corregir: c.planifica || esPropia(c, t) },
   };
 }
 function formatoInsumo(r) {
@@ -1078,6 +1118,7 @@ function resumirPanel(tareas) {
 }
 
 module.exports = {
+  recetaCalculadora,
   ErrorProduccion, contexto, asignarAreas, escalar, guardarTurno, borrarTurno, elaborados, guardarElaborado,
   listarTareas, crearTareas, editarTarea, borrarTarea, copiarSemana, detalle, accion,
   editarInsumo, agregarInsumo, decidir, nota, cambiosPendientes, panel, buscarInsumos,
