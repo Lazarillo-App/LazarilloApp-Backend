@@ -99,22 +99,47 @@ async function guardarConfig(config, userId) {
 
 // ───────────────────────── captura ─────────────────────────
 
-// La captura llega como data URL (JPEG/PNG) y se guarda en Cloudinary. Sin Cloudinary, el pedido
-// igual se guarda (sin imagen).
+// La captura llega como data URL (JPEG/PNG) y se guarda en Cloudinary. Si Cloudinary falla, se guarda la
+// imagen en la base (captura_data, hasta ~4 MB) para que el equipo la vea igual (usuaria 01/12/2026: «que
+// yo pueda ver las imágenes que me envían»). Devuelve { url, data, error }.
 async function subirCaptura(dataUrl, userId) {
   const m = /^data:image\/(png|jpe?g|webp);base64,/i.exec(String(dataUrl || ''));
-  if (!m) return null;
-  if (dataUrl.length > 8 * 1024 * 1024) return null; // ~6 MB de imagen
+  if (!m) return { error: 'formato_no_reconocido' };
+  if (dataUrl.length > 8 * 1024 * 1024) return { error: 'demasiado_grande' }; // ~6 MB de imagen
   try {
     const cloudinary = require('../config/cloudinary');
     const r = await cloudinary.uploader.upload(dataUrl, {
       folder: 'lazarillo/pedidos', resource_type: 'image', public_id: `u${userId || 0}_${Date.now()}`,
     });
-    return r?.secure_url || null;
+    if (r?.secure_url) return { url: r.secure_url };
+    throw new Error('sin_url');
   } catch (e) {
     console.error('[soporte] no se pudo subir la captura:', e?.message || e);
-    return null;
+    const error = String(e?.message || e).slice(0, 300);
+    return dataUrl.length <= 4 * 1024 * 1024 ? { data: dataUrl, error } : { error };
   }
+}
+
+// Módulo del tablero según la pantalla desde donde escribió (igual que «Pasar a pendientes»).
+const MODULO_PANTALLA = [[/^\/rrhh/, 'rrhh'], [/^\/(menu|insumos|recetas|articulos|agrupaciones)/, 'recetas'],
+  [/^\/(gestion|resultados|panel)/, 'resultados'], [/^\/(tableros|plaza)/, 'tableros'],
+  [/^\/(conciliacion|movimientos)/, 'administracion'], [/^\/(produccion|mantenimiento)/, 'stock'], [/^\/m(\/|$)/, 'celular']];
+
+// Cada pedido nuevo queda también como pendiente del equipo (usuaria 01/12/2026: «ponerla como una tarea a
+// realizar en los pendientes de Diego y yo»). Sin asignar: lo ven los dos en el tablero, con la captura.
+async function pendienteDelPedido({ id, user, negocio, tipo, op, texto, pantalla }) {
+  try {
+    const modulo = MODULO_PANTALLA.find(([re]) => re.test(String(pantalla || '')))?.[1] || 'general';
+    const resumen = texto.replace(/\s+/g, ' ').slice(0, 90);
+    const titulo = `${NOMBRE_TIPO[tipo] || 'Pedido'} #${id}${negocio ? ` · ${negocio.name}` : ''}: ${resumen}${texto.length > 90 ? '…' : ''}`.slice(0, 200);
+    const detalle = `Pedido #${id} de ${user?.name || user?.email || 'un cliente'}${op?.texto ? ` · ${op.texto}` : ''}${pantalla ? ` · pantalla ${pantalla}` : ''}.
+
+${texto}`;
+    await pool.query(
+      `INSERT INTO super_tareas (titulo, detalle, estado, prioridad, creado_por, modulo, business_id, pedido_id, solicitante_id)
+       VALUES ($1, $2, 'pendiente', $3, $4, $5, $6, $7, $4)`,
+      [titulo, detalle.slice(0, 8000), tipo === 'problema' ? 'alta' : 'normal', user?.id || null, modulo, negocio?.id || null, id]);
+  } catch (e) { console.warn('[soporte] no se pudo crear el pendiente del pedido:', e?.message); }
 }
 
 // ───────────────────────── avisos ─────────────────────────
@@ -140,13 +165,17 @@ async function enviarMensaje({ user, businessId, opcion, respuesta, mensaje, con
   const { rows: neg } = businessId
     ? await pool.query('SELECT id, name FROM app_businesses WHERE id = $1', [businessId])
     : { rows: [] };
-  const capturaUrl = captura ? await subirCaptura(captura, user?.id) : null;
+  const cap = captura ? await subirCaptura(captura, user?.id) : {};
+  const capturaUrl = cap.url || null;
   const { rows: ins } = await pool.query(
-    `INSERT INTO soporte_mensajes (user_id, business_id, opcion, respuesta, mensaje, contexto, tipo, captura_url, pantalla, visto_cliente_at)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, now()) RETURNING id`,
+    `INSERT INTO soporte_mensajes (user_id, business_id, opcion, respuesta, mensaje, contexto, tipo, captura_url, pantalla, visto_cliente_at,
+                                   captura_data, captura_error)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, now(), $10, $11) RETURNING id`,
     [user?.id || null, neg[0]?.id || null, corto(opcion, 30) || null, corto(respuesta, 300) || null, texto,
-      contexto ? JSON.stringify(contexto) : null, tipoFinal, capturaUrl, corto(pantalla, 300) || null]);
+      contexto ? JSON.stringify(contexto) : null, tipoFinal, capturaUrl, corto(pantalla, 300) || null,
+      cap.data || null, cap.error || null]);
   const id = ins[0].id;
+  await pendienteDelPedido({ id, user, negocio: neg[0], tipo: tipoFinal, op, texto, pantalla });
   const linkPanel = urlFront(`/super?pedido=${id}`);
 
   const fila = (k, v) => (v ? `<tr><td style="padding:4px 10px;color:#666">${esc(k)}</td><td style="padding:4px 10px"><b>${esc(v)}</b></td></tr>` : '');
@@ -165,7 +194,7 @@ async function enviarMensaje({ user, businessId, opcion, respuesta, mensaje, con
   await avisarEquipoTelegram(config,
     `🆕 <b>${e(NOMBRE_TIPO[tipoFinal])} #${id}</b>${neg[0] ? ` · ${e(neg[0].name)}` : ''}\n`
     + `${e(user?.name || user?.email || 'Usuario')}${user?.email ? ` · ${e(user.email)}` : ''}\n\n`
-    + `«${e(texto.slice(0, 500))}${texto.length > 500 ? '…' : ''}»${capturaUrl ? '\n📷 con captura' : ''}\n\n${e(linkPanel)}`);
+    + `«${e(texto.slice(0, 500))}${texto.length > 500 ? '…' : ''}»${capturaUrl || cap.data ? '\n📷 con captura' : ''}\n\n${e(linkPanel)}`);
   return { ok: true, id, enviado, captura_url: capturaUrl };
 }
 
@@ -224,6 +253,7 @@ async function responderCliente(userId, pedidoId, textoRaw) {
 const SELECT_PEDIDO = `
   SELECT m.id, m.created_at, m.updated_at, m.cerrado_at, m.tipo, m.estado, m.alcance, m.asignado_a,
          m.opcion, m.respuesta, m.mensaje, m.captura_url, m.pantalla, m.contexto, m.enviado, m.error,
+         (m.captura_data IS NOT NULL) AS captura_respaldo, m.captura_error,
          m.user_id, u.email AS usuario_email, coalesce(u.display_name, u.name) AS usuario_nombre,
          m.business_id, b.name AS negocio, b.organization_id, o.name AS organizacion,
          a.email AS asignado_email, coalesce(a.display_name, a.name, a.email) AS asignado_nombre,
@@ -257,6 +287,11 @@ async function detallePedido(id) {
   const { rows } = await pool.query(`${SELECT_PEDIDO} WHERE m.id = $1`, [id]);
   const p = rows[0];
   if (!p) return null;
+  // Captura de respaldo (no se pudo subir a Cloudinary): va la imagen guardada en la base.
+  if (!p.captura_url && p.captura_respaldo) {
+    const { rows: c } = await pool.query('SELECT captura_data FROM soporte_mensajes WHERE id = $1', [id]);
+    p.captura_url = c[0]?.captura_data || null;
+  }
   const { rows: respuestas } = await pool.query(
     `SELECT r.id, r.texto, r.de_equipo, r.interna, r.created_at, coalesce(u.display_name, u.name, u.email) AS autor
        FROM soporte_respuestas r LEFT JOIN app_users u ON u.id = r.autor_id

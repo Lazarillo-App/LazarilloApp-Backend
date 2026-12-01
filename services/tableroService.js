@@ -81,7 +81,14 @@ async function detalle(id) {
     `SELECT n.id, n.texto, n.autor_id, n.created_at, ${nombre('u')} AS autor
        FROM super_tareas_notas n LEFT JOIN app_users u ON u.id = n.autor_id
       WHERE n.tarea_id = $1 ORDER BY n.created_at`, [id]);
-  return { ...rows[0], lista_notas: notas };
+  // Si viene de un pedido de un cliente: su mensaje y la captura, para ver el problema desde el pendiente.
+  let pedido = null;
+  if (rows[0].pedido_id) {
+    const { rows: pm } = await pool.query(
+      `SELECT id, mensaje, pantalla, COALESCE(captura_url, captura_data) AS captura_url FROM soporte_mensajes WHERE id = $1`, [rows[0].pedido_id]);
+    pedido = pm[0] || null;
+  }
+  return { ...rows[0], lista_notas: notas, pedido };
 }
 
 async function crear(datos, userId) {
