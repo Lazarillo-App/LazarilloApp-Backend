@@ -39,4 +39,10 @@ router.post('/:businessId/article-price-config/bulk', blockStaffWrite, ctrl.bulk
 // Promos atadas al precio de sus artículos (% off y llevás N pagás M) con sus componentes.
 router.get('/:businessId/promos-reglas', require('../controllers/promoReglasController').listar);
 
+// GET /api/businesses/:businessId/hoy
+// «Hoy en tu negocio» del Inicio (#168): cambios de precio de insumos de recetas y cargas para revisar.
+router.get('/:businessId/hoy', async (req, res, next) => {
+  try { res.json(await require('../services/hoyEnTuNegocio').avisosDe(Number(req.params.businessId))); } catch (e) { next(e); }
+});
+
 module.exports = router;

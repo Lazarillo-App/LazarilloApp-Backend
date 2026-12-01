@@ -18,6 +18,9 @@
 //   { clave, tipo: 'guia_parche', buscar, reemplazar }
 //      → cambia un pedazo de la Guía vigente (buscar tiene que aparecer UNA vez): así no hay que
 //        reescribir las 20 mil letras para sumar una regla (17/11/2026).
+//   { clave, tipo: 'manual_capitulo', id, grupo, titulo, resumen?, guia_id?, orden?, secciones }
+//      → agrega un capítulo NUEVO al Manual (30/11/2026). Si ya existe, no lo toca (alguien pudo
+//        editarlo desde el Panel super): para corregirlo se usa manual_seccion.
 //   { clave, tipo: 'manual_seccion', capitulo, seccion, campo?, buscar, reemplazar }
 //      → corrige el texto de una sección del Manual (manual_capitulos.secciones[id = seccion]);
 //        campo por defecto 'texto'. Si buscar no está (alguien ya lo editó), no toca nada.
@@ -81,6 +84,12 @@ async function aplicar(e) {
     const texto = rows[0]?.texto || '';
     if (!e.buscar || texto.split(e.buscar).length !== 2) return { error: 'buscar_no_unico' };
     return tablero.guardarGuia(texto.replace(e.buscar, () => e.reemplazar ?? ''), CLAUDE_USER_ID);
+  }
+  if (e.tipo === 'manual_capitulo') {
+    const manual = require('./manualService');
+    if (await manual.leer(e.id)) return { yaExistia: e.id };
+    const { clave, tipo, id, ...cuerpo } = e; // eslint-disable-line no-unused-vars
+    return manual.guardar(id, cuerpo, CLAUDE_USER_ID);
   }
   if (e.tipo === 'manual_seccion') {
     const campo = e.campo || 'texto';
