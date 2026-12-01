@@ -31,7 +31,7 @@ const urlCloudinary = (v) => {
 const RUBROS = ['heladera', 'freidora', 'horno', 'maquina', 'otro'];
 const RUBRO_LABEL = { heladera: 'Heladera / cámara', freidora: 'Freidora', horno: 'Horno / cocina', maquina: 'Máquina', otro: 'Otro' };
 const ESTADO_LABEL = { activo: 'Activo', en_reparacion: 'En reparación', baja: 'De baja' };
-const UNIDADES = ['dias', 'semanas', 'meses'];
+const UNIDADES = ['dias', 'semanas', 'meses', 'anios']; // años: Tareas Operativas de Diego (01/12/2026)
 const TIPOS_REGISTRO = {
   aceite_filtrado: 'Filtrado de aceite', aceite_cambio: 'Cambio de aceite', aceite_carga: 'Carga de aceite',
   limpieza: 'Limpieza', temperatura: 'Temperatura', estado: 'Estado / observación', otro: 'Otro',
@@ -45,8 +45,9 @@ function siguienteFecha(desde, cadaN, unidad, diasSemana) {
   if (unidad === 'dias') d.setUTCDate(d.getUTCDate() + n);
   else if (unidad === 'semanas') d.setUTCDate(d.getUTCDate() + 7 * n);
   else {
+    const meses = unidad === 'anios' ? 12 * n : n;
     const dia = d.getUTCDate();
-    d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n);
+    d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + meses);
     const ultimo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
     d.setUTCDate(Math.min(dia, ultimo)); // 31/01 + 1 mes = 28/02
   }
@@ -63,7 +64,9 @@ function ajustarDia(iso, diasSemana) {
   }
   return iso;
 }
-const textoFrecuencia = (n, u) => (Number(n) === 1 ? { dias: 'Todos los días', semanas: 'Cada semana', meses: 'Cada mes' }[u] : `Cada ${n} ${u}`);
+const textoFrecuencia = (n, u) => (Number(n) === 1
+  ? { dias: 'Todos los días', semanas: 'Cada semana', meses: 'Cada mes', anios: 'Cada año' }[u]
+  : `Cada ${n} ${u === 'anios' ? 'años' : u}`);
 
 /** Puro: compara antes y después de un equipo y devuelve lista de cambios [{ campo, label, antes, despues }].
  *  El campo `precio` se marca con `esPlata: true` para ocultarlo a quien no es dueño/admin. */
@@ -71,6 +74,8 @@ function cambiosEquipo(antes, despues, { incluirPrecio = true } = {}) {
   if (!antes || !despues) return [];
   const campos = [
     ['nombre', 'Nombre', (x) => x.nombre],
+    ['alias', 'Alias', (x) => x.alias],
+    ['categoria', 'Rubro', (x) => x.categoria],
     ['rubro', 'Tipo', (x) => RUBRO_LABEL[x.rubro] || x.rubro],
     ['estado', 'Estado', (x) => ESTADO_LABEL[x.estado] || x.estado],
     ['marca', 'Marca', (x) => x.marca],
@@ -159,14 +164,40 @@ async function registrarEvento( { bizId, equipoId, uid, tipo, detalle = {} }, db
 // ── Contexto ─────────────────────────────────────────────────────────────────────────────────
 async function contexto(req) {
   const base = await contextoProduccion(req);
-  return { ...base, rubros: RUBROS, tipos_registro: TIPOS_REGISTRO, gestor: req.businessRole === 'owner' || req.businessRole === 'admin' };
+  const bizId = Number(req.params.businessId);
+  const { rows: puestos } = await pool.query(
+    `SELECT cr.id, cr.nombre FROM app_custom_roles cr
+      WHERE cr.deleted_at IS NULL AND cr.base_role = 'staff' AND NOT cr.es_staff_base
+        AND (cr.business_id = $1 OR cr.organization_id = (SELECT organization_id FROM app_businesses WHERE id = $1))
+      ORDER BY cr.nombre`, [bizId]).catch(() => ({ rows: [] }));
+  const { rows: cats } = await pool.query(
+    `SELECT DISTINCT categoria FROM mant_equipos WHERE business_id = $1 AND deleted_at IS NULL AND COALESCE(categoria, '') <> '' ORDER BY categoria`, [bizId]);
+  return {
+    ...base, rubros: RUBROS, tipos_registro: TIPOS_REGISTRO, gestor: req.businessRole === 'owner' || req.businessRole === 'admin',
+    puestos: puestos.map((x) => ({ id: Number(x.id), nombre: x.nombre })),
+    categorias: cats.map((x) => x.categoria),
+    mi_puesto_id: await puestoDe(Number(req.user?.id), bizId),
+  };
+}
+/** Puesto (subrol de Staff) de la persona en el negocio, o null. */
+async function puestoDe(uid, bizId) {
+  if (!uid || !bizId) return null;
+  const { rows } = await pool.query(
+    `SELECT ua.custom_role_id FROM user_assignments ua
+      WHERE ua.user_id = $1 AND ua.revoked_at IS NULL AND ua.role = 'staff' AND ua.custom_role_id IS NOT NULL
+        AND ((ua.scope_type = 'business' AND ua.scope_id = $2)
+          OR (ua.scope_type = 'organization' AND ua.scope_id = (SELECT organization_id FROM app_businesses WHERE id = $2)))
+      ORDER BY (ua.scope_type = 'business') DESC LIMIT 1`, [uid, bizId]).catch(() => ({ rows: [] }));
+  return rows[0] ? Number(rows[0].custom_role_id) : null;
 }
 
 /** Las órdenes preventivas de los planes que vencen en los próximos 7 días (si no hay una abierta). */
 async function generarOrdenes(bizId) {
   await pool.query(
-    `INSERT INTO mant_ordenes (business_id, equipo_id, plan_id, tipo, titulo, descripcion, fecha, responsable_user_id)
-     SELECT p.business_id, p.equipo_id, p.id, 'preventivo', p.nombre, p.descripcion, p.proxima, COALESCE(p.responsable_user_id, e.responsable_user_id)
+    `INSERT INTO mant_ordenes (business_id, equipo_id, plan_id, tipo, titulo, descripcion, fecha, responsable_user_id, responsable_puesto_id)
+     SELECT p.business_id, p.equipo_id, p.id, 'preventivo', p.nombre, p.descripcion, p.proxima,
+            CASE WHEN p.responsable_puesto_id IS NOT NULL THEN p.responsable_user_id ELSE COALESCE(p.responsable_user_id, e.responsable_user_id) END,
+            p.responsable_puesto_id
        FROM mant_planes p JOIN mant_equipos e ON e.id = p.equipo_id AND e.deleted_at IS NULL AND e.estado <> 'baja'
       WHERE p.business_id = $1 AND p.activo AND p.deleted_at IS NULL AND p.proxima <= $2::date + 7
         AND NOT EXISTS (SELECT 1 FROM mant_ordenes o WHERE o.plan_id = p.id AND o.estado = 'pendiente')
@@ -191,7 +222,7 @@ async function listarEquipos(req) {
 }
 function formatoEquipo(r, c) {
   const out = {
-    id: Number(r.id), nombre: r.nombre, rubro: r.rubro, marca: r.marca, modelo: r.modelo, proveedor: r.proveedor, codigo: r.codigo,
+    id: Number(r.id), nombre: r.nombre, alias: r.alias || null, categoria: r.categoria || null, rubro: r.rubro, marca: r.marca, modelo: r.modelo, proveedor: r.proveedor, codigo: r.codigo,
     ubicacion: r.ubicacion, sector_id: r.sector_id, sector: r.sector, responsable_user_id: r.responsable_user_id ? Number(r.responsable_user_id) : null,
     responsable: r.responsable, fecha_compra: isoDe(r.fecha_compra), fecha_instalacion: isoDe(r.fecha_instalacion),
     estado: r.estado, fecha_baja: isoDe(r.fecha_baja), notas: r.notas,
@@ -216,6 +247,8 @@ async function guardarEquipo(req) {
   if (!nombre) fallar(400, 'nombre_requerido', 'Poné el nombre del equipo');
   const rubro = RUBROS.includes(b.rubro) ? b.rubro : 'otro';
   const estado = ['activo', 'en_reparacion', 'baja'].includes(b.estado) ? b.estado : 'activo';
+  const alias = texto(b.alias, 80);
+  const categoria = texto(b.categoria, 60);
   const vals = [nombre, rubro, texto(b.marca, 60), texto(b.modelo, 60), texto(b.proveedor, 80), texto(b.codigo, 30), texto(b.ubicacion, 80),
     Number(b.sector_id) || null, Number(b.responsable_user_id) || null, fechaISO(b.fecha_compra), fechaISO(b.fecha_instalacion),
     estado, estado === 'baja' ? (fechaISO(b.fecha_baja) || hoyAR()) : null, texto(b.notas, 1000)];
@@ -227,8 +260,8 @@ async function guardarEquipo(req) {
     await pool.query(
       `UPDATE mant_equipos SET nombre = $1, rubro = $2, marca = $3, modelo = $4, proveedor = $5, codigo = $6, ubicacion = $7, sector_id = $8,
          responsable_user_id = $9, fecha_compra = $10, fecha_instalacion = $11, estado = $12, fecha_baja = $13, notas = $14,
-         precio = CASE WHEN $15::boolean THEN $16 ELSE precio END, updated_at = NOW()
-        WHERE id = $17 AND business_id = $18 AND deleted_at IS NULL`, [...vals, c.gestor, num(b.precio), id, c.bizId]);
+         precio = CASE WHEN $15::boolean THEN $16 ELSE precio END, alias = $19, categoria = $20, updated_at = NOW()
+        WHERE id = $17 AND business_id = $18 AND deleted_at IS NULL`, [...vals, c.gestor, num(b.precio), id, c.bizId, alias, categoria]);
     const despues = await leerEquipoConNombres(id, c.bizId);
     const cambios = cambiosEquipo(antes, despues, { incluirPrecio: c.gestor });
     if (antes.estado !== despues.estado) {
@@ -250,9 +283,9 @@ async function guardarEquipo(req) {
     const precioNuevo = c.gestor ? num(b.precio) : null;
     const { rows } = await pool.query(
       `INSERT INTO mant_equipos (nombre, rubro, marca, modelo, proveedor, codigo, ubicacion, sector_id, responsable_user_id, fecha_compra,
-         fecha_instalacion, estado, fecha_baja, notas, precio, business_id, created_by, branch_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::bigint) RETURNING id`,
-      [...vals, precioNuevo, c.bizId, c.uid, c.suc]);
+         fecha_instalacion, estado, fecha_baja, notas, precio, business_id, created_by, branch_id, alias, categoria)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::bigint,$19,$20) RETURNING id`,
+      [...vals, precioNuevo, c.bizId, c.uid, c.suc, alias, categoria]);
     equipoId = Number(rows[0].id);
     await registrarEvento({
       bizId: c.bizId, equipoId, uid: c.uid, tipo: 'equipo_alta',
@@ -286,7 +319,8 @@ async function detalleEquipo(req) {
   const eqRow = await leerEquipoConNombres(id, c.bizId);
   if (!eqRow) fallar(404, 'equipo_no_encontrado');
   const { rows: planes } = await pool.query(
-    `SELECT p.*, ${nombreUsuario('u')} AS responsable FROM mant_planes p LEFT JOIN app_users u ON u.id = p.responsable_user_id
+    `SELECT p.*, ${nombreUsuario('u')} AS responsable, cr.nombre AS puesto FROM mant_planes p LEFT JOIN app_users u ON u.id = p.responsable_user_id
+       LEFT JOIN app_custom_roles cr ON cr.id = p.responsable_puesto_id
       WHERE p.equipo_id = $1 AND p.deleted_at IS NULL ORDER BY p.activo DESC, p.proxima`, [id]);
   const { rows: ordenes } = await pool.query(
     `${SELECT_ORDEN} WHERE o.equipo_id = $1 ORDER BY (o.estado = 'pendiente') DESC, COALESCE(o.hecha_at, o.created_at, o.fecha::timestamptz) DESC LIMIT 200`, [id]);
@@ -300,7 +334,9 @@ async function detalleEquipo(req) {
     equipo: formatoEquipo(eqRow, c),
     planes: planes.map((p) => ({
       id: Number(p.id), nombre: p.nombre, descripcion: p.descripcion, cada_n: p.cada_n, unidad: p.unidad, frecuencia: textoFrecuencia(p.cada_n, p.unidad),
-      dias_semana: p.dias_semana, responsable_user_id: p.responsable_user_id ? Number(p.responsable_user_id) : null, responsable: p.responsable,
+      dias_semana: p.dias_semana, responsable_user_id: p.responsable_user_id ? Number(p.responsable_user_id) : null,
+      responsable_puesto_id: p.responsable_puesto_id ? Number(p.responsable_puesto_id) : null,
+      responsable: p.responsable || (p.puesto ? `Puesto: ${p.puesto}` : null),
       nota_obligatoria: p.nota_obligatoria, activo: p.activo, ultima: isoDe(p.ultima), proxima: isoDe(p.proxima),
     })),
     ordenes: ordenes.map((o) => formatoOrden(o, c)),
@@ -328,7 +364,10 @@ async function guardarPlan(req) {
     ? [...new Set(b.dias_semana.map(Number).filter((x) => x >= 0 && x <= 6))] : null;
   const proxima = ajustarDia(fechaISO(b.proxima) || hoyAR(), dias);
   const activo = b.activo !== false;
-  const vals = [nombre, texto(b.descripcion, 1000), cadaN, unidad, dias, Number(b.responsable_user_id) || null, !!b.nota_obligatoria, activo, proxima];
+  // Responsable: una persona o un puesto (subrol de Staff), no los dos.
+  const puestoId = Number(b.responsable_puesto_id) || null;
+  const respUser = puestoId ? null : (Number(b.responsable_user_id) || null);
+  const vals = [nombre, texto(b.descripcion, 1000), cadaN, unidad, dias, respUser, !!b.nota_obligatoria, activo, proxima];
   const planId = Number(req.params.planId) || null;
   const equipoNombre = eq[0].nombre;
   const frec = textoFrecuencia(cadaN, unidad);
@@ -337,11 +376,13 @@ async function guardarPlan(req) {
     if (!prev.length) fallar(404, 'plan_no_encontrado');
     await pool.query(
       `UPDATE mant_planes SET nombre = $1, descripcion = $2, cada_n = $3, unidad = $4, dias_semana = $5::smallint[], responsable_user_id = $6,
-         nota_obligatoria = $7, activo = $8, proxima = $9 WHERE id = $10 AND equipo_id = $11 AND deleted_at IS NULL`, [...vals, planId, equipoId]);
+         nota_obligatoria = $7, activo = $8, proxima = $9, responsable_puesto_id = $12 WHERE id = $10 AND equipo_id = $11 AND deleted_at IS NULL`, [...vals, planId, equipoId, puestoId]);
     // La orden abierta del plan sigue la nueva fecha / responsable.
     await pool.query(
-      `UPDATE mant_ordenes SET fecha = $2, titulo = $3, responsable_user_id = COALESCE($4, responsable_user_id), updated_at = NOW()
-        WHERE plan_id = $1 AND estado = 'pendiente'`, [planId, proxima, nombre, Number(b.responsable_user_id) || null]);
+      `UPDATE mant_ordenes SET fecha = $2, titulo = $3,
+         responsable_user_id = CASE WHEN $5::bigint IS NOT NULL THEN NULL ELSE COALESCE($4, responsable_user_id) END,
+         responsable_puesto_id = $5, updated_at = NOW()
+        WHERE plan_id = $1 AND estado = 'pendiente'`, [planId, proxima, nombre, respUser, puestoId]);
     if (!activo) await pool.query(`UPDATE mant_ordenes SET estado = 'cancelada', updated_at = NOW() WHERE plan_id = $1 AND estado = 'pendiente'`, [planId]);
     const cambiosPlan = [];
     if (prev[0].nombre !== nombre) cambiosPlan.push({ label: 'Nombre', antes: prev[0].nombre, despues: nombre });
@@ -356,8 +397,8 @@ async function guardarPlan(req) {
     avisarAbm(req, { businessId: c.bizId, type: 'mant_plan', title: `Mantenimiento editado: ${nombre} · ${equipoNombre}`, metadata: { equipo_id: equipoId, plan_id: planId } });
   } else {
     const { rows: ins } = await pool.query(
-      `INSERT INTO mant_planes (nombre, descripcion, cada_n, unidad, dias_semana, responsable_user_id, nota_obligatoria, activo, proxima, business_id, equipo_id, created_by)
-       VALUES ($1,$2,$3,$4,$5::smallint[],$6,$7,$8,$9,$10,$11,$12) RETURNING id`, [...vals, c.bizId, equipoId, c.uid]);
+      `INSERT INTO mant_planes (nombre, descripcion, cada_n, unidad, dias_semana, responsable_user_id, nota_obligatoria, activo, proxima, business_id, equipo_id, created_by, responsable_puesto_id)
+       VALUES ($1,$2,$3,$4,$5::smallint[],$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [...vals, c.bizId, equipoId, c.uid, puestoId]);
     const nuevoId = Number(ins[0]?.id) || null;
     await registrarEvento({
       bizId: c.bizId, equipoId, uid: c.uid, tipo: 'plan_alta',
@@ -390,8 +431,9 @@ async function borrarPlan(req) {
 // ── Órdenes ──────────────────────────────────────────────────────────────────────────────────
 const SELECT_ORDEN = `
   SELECT o.*, e.nombre AS equipo, e.rubro, e.ubicacion, p.nota_obligatoria, p.cada_n, p.unidad AS plan_unidad,
-         ${nombreUsuario('u')} AS responsable, ${nombreUsuario('ur')} AS reporto, ${nombreUsuario('uh')} AS hizo
+         ${nombreUsuario('u')} AS responsable, ${nombreUsuario('ur')} AS reporto, ${nombreUsuario('uh')} AS hizo, crp.nombre AS puesto
     FROM mant_ordenes o JOIN mant_equipos e ON e.id = o.equipo_id
+    LEFT JOIN app_custom_roles crp ON crp.id = o.responsable_puesto_id
     LEFT JOIN mant_planes p ON p.id = o.plan_id
     LEFT JOIN app_users u ON u.id = o.responsable_user_id
     LEFT JOIN app_users ur ON ur.id = o.reportada_por
@@ -400,11 +442,14 @@ function formatoOrden(o, c) {
   const out = {
     id: Number(o.id), equipo_id: Number(o.equipo_id), equipo: o.equipo, rubro: o.rubro, ubicacion: o.ubicacion, plan_id: o.plan_id ? Number(o.plan_id) : null,
     tipo: o.tipo, titulo: o.titulo, descripcion: o.descripcion, fecha: isoDe(o.fecha), urgente: o.urgente, estado: o.estado,
-    responsable_user_id: o.responsable_user_id ? Number(o.responsable_user_id) : null, responsable: o.responsable,
+    responsable_user_id: o.responsable_user_id ? Number(o.responsable_user_id) : null,
+    responsable_puesto_id: o.responsable_puesto_id ? Number(o.responsable_puesto_id) : null,
+    responsable: o.responsable || (o.puesto ? `Puesto: ${o.puesto}` : null),
     reporto: o.reporto, hizo: o.hizo, hecha_at: o.hecha_at, nota: o.nota, nota_obligatoria: !!o.nota_obligatoria,
     frecuencia: o.plan_id ? textoFrecuencia(o.cada_n, o.plan_unidad) : null,
     proveedor: o.proveedor, foto_url: o.foto_url || null, created_at: o.created_at || null,
-    puede_hacer: c.planifica || !o.responsable_user_id || Number(o.responsable_user_id) === c.uid,
+    puede_hacer: c.planifica || Number(o.responsable_user_id) === c.uid
+      || (o.responsable_puesto_id ? Number(o.responsable_puesto_id) === Number(c.puesto) : !o.responsable_user_id),
   };
   if (c.gestor) out.costo = num(o.costo);
   return out;
@@ -412,6 +457,7 @@ function formatoOrden(o, c) {
 
 async function listarOrdenes(req) {
   const c = await contextoDe(req);
+  c.puesto = await puestoDe(c.uid, c.bizId);
   await generarOrdenes(c.bizId);
   const hasta = fechaISO(req.query.hasta) || sumarDias(hoyAR(), 14);
   // Abiertas hasta `hasta` (incluye vencidas) + las hechas de los últimos 14 días.
@@ -419,8 +465,10 @@ async function listarOrdenes(req) {
     `${SELECT_ORDEN}
       WHERE o.business_id = $1 AND e.branch_id IS NOT DISTINCT FROM $5::bigint AND e.deleted_at IS NULL
         AND ((o.estado = 'pendiente' AND o.fecha <= $2) OR (o.estado = 'hecha' AND o.hecha_at > NOW() - INTERVAL '14 days'))
-        AND ($3::boolean OR o.responsable_user_id = $4 OR o.responsable_user_id IS NULL OR o.reportada_por = $4)
-      ORDER BY (o.estado = 'pendiente') DESC, o.urgente DESC, o.fecha, o.id`, [c.bizId, hasta, c.planifica, c.uid, c.suc]);
+        AND ($3::boolean OR o.responsable_user_id = $4 OR o.reportada_por = $4
+             OR (o.responsable_puesto_id IS NULL AND o.responsable_user_id IS NULL)
+             OR (o.responsable_puesto_id IS NOT NULL AND o.responsable_puesto_id = $6::bigint))
+      ORDER BY (o.estado = 'pendiente') DESC, o.urgente DESC, o.fecha, o.id`, [c.bizId, hasta, c.planifica, c.uid, c.suc, c.puesto]);
   return { hoy: hoyAR(), ordenes: rows.map((o) => formatoOrden(o, c)) };
 }
 
@@ -531,7 +579,10 @@ async function accionOrden(req) {
   const { rows } = await pool.query(`${SELECT_ORDEN} WHERE o.id = $1 AND o.business_id = $2`, [id, c.bizId]);
   const o = rows[0];
   if (!o) fallar(404, 'orden_no_encontrada');
-  const puedeHacer = c.planifica || !o.responsable_user_id || Number(o.responsable_user_id) === c.uid;
+  // Por persona o por puesto (Tareas Operativas de Diego, 01/12/2026): con puesto, la hace cualquiera de ese puesto.
+  const miPuesto = o.responsable_puesto_id ? await puestoDe(c.uid, c.bizId) : null;
+  const puedeHacer = c.planifica || Number(o.responsable_user_id) === c.uid
+    || (o.responsable_puesto_id ? Number(o.responsable_puesto_id) === Number(miPuesto) : !o.responsable_user_id);
   if (que === 'hacer') {
     if (!puedeHacer) fallar(403, 'forbidden');
     if (o.estado !== 'pendiente') fallar(409, 'estado_invalido');

@@ -73,3 +73,10 @@ test('formatoEquipo, formatoOrden y formatoEvento: sin costo ni precio para jefe
   }, { gestor: false });
   assert.equal(evSoloPrecio, null);
 });
+
+test('frecuencia en años: misma fecha del año siguiente (29/02 → 28/02)', () => {
+  assert.equal(m.siguienteFecha('2026-03-15', 1, 'anios'), '2027-03-15');
+  assert.equal(m.siguienteFecha('2028-02-29', 1, 'anios'), '2029-02-28');
+  assert.equal(m.textoFrecuencia(1, 'anios'), 'Cada año');
+  assert.equal(m.textoFrecuencia(2, 'anios'), 'Cada 2 años');
+});
