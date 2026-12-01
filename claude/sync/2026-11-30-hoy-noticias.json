@@ -1,0 +1,39 @@
+[
+  {
+    "clave": "2026-11-30-hoy-03",
+    "tipo": "manual_seccion",
+    "capitulo": "nomina",
+    "seccion": "nuevo-empleado",
+    "buscar": "**fecha de alta** y **DNI**. El DNI todavía no es obligatorio",
+    "reemplazar": "**fecha de alta**, **DNI** y **fecha de nacimiento** (opcional: con ella, el día del cumpleaños aparece en las noticias del Inicio). El DNI todavía no es obligatorio"
+  },
+  {
+    "clave": "2026-11-30-hoy-04",
+    "tipo": "manual_seccion",
+    "capitulo": "hoy-en-tu-negocio",
+    "seccion": "donde-esta",
+    "buscar": "En la compu, **Hoy en tu negocio** es la columna de la derecha del **Inicio**, al lado de los módulos (en pantallas angostas va arriba). En el celular va debajo del saludo, con 3 cambios a la vista y **Ver más** para el resto.",
+    "reemplazar": "En la compu, **Las noticias de tu negocio** van arriba de los módulos del **Inicio**, como tarjetas: un titular, dos líneas y una acción. Se ven 4 (una de cada área) y con **Ver todas** el resto. En el celular, **Hoy en tu negocio** va debajo del saludo como lista: 3 a la vista, **Ver más** para el resto y **Minimizar** para dejar solo el resumen (se acuerda la próxima vez). Tocando un insumo se abre **todas sus compras** de los últimos dos meses. Cada noticia lleva su **área**: Compras, Ventas o Equipo."
+  },
+  {
+    "clave": "2026-11-30-hoy-05",
+    "tipo": "manual_seccion",
+    "capitulo": "hoy-en-tu-negocio",
+    "seccion": "sin-datos",
+    "buscar": "Si tenés datos y nada cambió 10% o más, dice **Todo en orden**.",
+    "reemplazar": "Si tenés datos y nada cambió 10% o más, dice **Todo en orden**.\n\n**Ventas**: aparecen los platos de tu **Top 20** que vendieron **20% más o menos** la última semana cerrada (lunes a domingo) que la anterior, con al menos 20 unidades. **Equipo**: los **cumpleaños** del día, si cargaste la fecha de nacimiento en la **Nómina**. La foto de un plato se ve si su receta tiene una subida."
+  },
+  {
+    "clave": "2026-11-30-hoy-06",
+    "tipo": "cambio",
+    "id": 170,
+    "estado": "hecha",
+    "nota": "Hecho: columna fecha_nacimiento (migración 178), alta y edición del empleado con CampoFecha en Nómina, y la noticia «¡Hoy cumple años X!» (área Equipo) en Hoy en tu negocio."
+  },
+  {
+    "clave": "2026-11-30-hoy-07",
+    "tipo": "cambio",
+    "id": 168,
+    "nota": "30/11: formato noticia de Martín en la compu (fila arriba de los módulos, intercaladas por área), lista minimizable en el celular, tocar un insumo abre sus compras (ComprasMiniDetalleModal / ComprasInsumoCelular), noticias de Ventas (Top 20, semana cerrada ±20%) y de Equipo (cumpleaños). Resultados desde el Inicio del celular va siempre a /m. Fotos: solo las de receta con link (las guardadas en la base no viajan)."
+  }
+]

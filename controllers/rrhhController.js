@@ -314,6 +314,7 @@ async function leerConfig(bizId, branchId = null) {
       `SELECT id, codigo_maxi AS "codigoMaxi", nombre, apellido, sector, activo, origen,
               to_char(baja_maxi,'YYYY-MM-DD') AS "bajaMaxi", to_char(fecha_baja,'YYYY-MM-DD') AS "fechaBaja",
               to_char(fecha_alta,'YYYY-MM-DD') AS "fechaAlta", dni,
+              to_char(fecha_nacimiento,'YYYY-MM-DD') AS "fechaNacimiento",
               no_aplica_crono AS "noAplica",
               COALESCE(baja_sug_silenciada > (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date - $2::int, false) AS "bajaSilenciada"
        FROM rrhh_empleados WHERE business_id=$1 ORDER BY nombre, apellido`, [nominaId, VENTANA_DIAS]
@@ -776,15 +777,17 @@ async function crearEmpleado(req, res) {
     const nominaId = await nominaDe(req.businessId);
     const dni = dniDe(req.body?.dni) || null;
     const fechaAlta = fechaAltaDe(req.body?.fechaAlta) || null;
+    const fechaNac = fechaAltaDe(req.body?.fechaNacimiento) || null;
     const yaLoTiene = await dniRepetido(nominaId, dni);
     if (yaLoTiene) return res.status(409).json({ ok: false, error: 'dni_repetido', message: `Ese DNI ya lo tiene ${yaLoTiene}.` });
     const { rows } = await pool.query(
-      `INSERT INTO rrhh_empleados (business_id, nombre, apellido, sector, activo, origen, fecha_alta, dni)
-       VALUES ($1,$2,$3,$4,TRUE,'manual',$5,$6)
+      `INSERT INTO rrhh_empleados (business_id, nombre, apellido, sector, activo, origen, fecha_alta, dni, fecha_nacimiento)
+       VALUES ($1,$2,$3,$4,TRUE,'manual',$5,$6,$7)
        RETURNING id, codigo_maxi AS "codigoMaxi", nombre, apellido, sector, activo, origen,
-                 to_char(fecha_alta,'YYYY-MM-DD') AS "fechaAlta", dni`,
+                 to_char(fecha_alta,'YYYY-MM-DD') AS "fechaAlta", dni,
+                 to_char(fecha_nacimiento,'YYYY-MM-DD') AS "fechaNacimiento"`,
       [nominaId, nombre, String(req.body?.apellido || '').trim() || null,
-        req.body?.sector || null, fechaAlta, dni]
+        req.body?.sector || null, fechaAlta, dni, fechaNac]
     );
     avisarRrhh(req, 'rrhh_empleado_alta', `Alta: ${nombreEmp(rows[0])}`,
       ['Nómina', rows[0].fechaAlta ? `desde ${ddmmaaaa(rows[0].fechaAlta)}` : null, rows[0].dni ? `DNI ${rows[0].dni}` : null].filter(Boolean).join(' · '),
@@ -824,6 +827,7 @@ function avisarCambioEmpleado(req, a, d, b) {
   par('Sector', a.sector, d.sector);
   par('Alta', ddmmaaaa(a.fechaAlta), ddmmaaaa(d.fechaAlta));
   par('DNI', a.dni, d.dni);
+  par('Nacimiento', ddmmaaaa(a.fechaNacimiento), ddmmaaaa(d.fechaNacimiento));
   if (cambios.length) avisarRrhh(req, 'rrhh_empleado_edit', `Empleado editado: ${quien}`, cambios.join(' · '), meta);
 }
 
@@ -835,6 +839,7 @@ async function editarEmpleado(req, res) {
   // Baja: fechaBaja 'YYYY-MM-DD' o vacía (= hoy en Argentina). Reactivar la borra.
   const fechaBaja = typeof b.fechaBaja === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.fechaBaja) ? b.fechaBaja : null;
   const fechaAlta = fechaAltaDe(b.fechaAlta);
+  const fechaNac = fechaAltaDe(b.fechaNacimiento);
   const dni = dniDe(b.dni);
   try {
     const nominaId = await nominaDe(req.businessId);
@@ -843,7 +848,8 @@ async function editarEmpleado(req, res) {
     // cómo estaba, para que el aviso diga qué cambió
     const { rows: antes } = await pool.query(
       `SELECT nombre, apellido, sector, activo, no_aplica_crono AS "noAplica",
-              to_char(fecha_alta,'YYYY-MM-DD') AS "fechaAlta", dni
+              to_char(fecha_alta,'YYYY-MM-DD') AS "fechaAlta", dni,
+              to_char(fecha_nacimiento,'YYYY-MM-DD') AS "fechaNacimiento"
          FROM rrhh_empleados WHERE id=$1 AND business_id=$2`, [id, nominaId]
     );
     const { rows } = await pool.query(
@@ -862,11 +868,13 @@ async function editarEmpleado(req, res) {
            WHEN $9::boolean IS TRUE THEN (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
            ELSE baja_sug_silenciada END,
          fecha_alta = CASE WHEN $10::text IS NULL THEN fecha_alta ELSE NULLIF($10, '')::date END,
-         dni        = CASE WHEN $11::text IS NULL THEN dni ELSE NULLIF($11, '') END
+         dni        = CASE WHEN $11::text IS NULL THEN dni ELSE NULLIF($11, '') END,
+         fecha_nacimiento = CASE WHEN $12::text IS NULL THEN fecha_nacimiento ELSE NULLIF($12, '')::date END
        WHERE id=$1 AND business_id=$2
        RETURNING id, codigo_maxi AS "codigoMaxi", nombre, apellido, sector, activo, origen,
                  to_char(baja_maxi,'YYYY-MM-DD') AS "bajaMaxi", to_char(fecha_baja,'YYYY-MM-DD') AS "fechaBaja",
                  to_char(fecha_alta,'YYYY-MM-DD') AS "fechaAlta", dni,
+                 to_char(fecha_nacimiento,'YYYY-MM-DD') AS "fechaNacimiento",
                  no_aplica_crono AS "noAplica"`,
       [id, nominaId,
         typeof b.nombre === 'string' && b.nombre.trim() ? b.nombre.trim() : null,
@@ -877,7 +885,8 @@ async function editarEmpleado(req, res) {
         typeof b.noAplica === 'boolean' ? b.noAplica : null,
         b.silenciarBaja === true,
         fechaAlta === undefined ? null : fechaAlta,
-        dni === undefined ? null : dni]
+        dni === undefined ? null : dni,
+        fechaNac === undefined ? null : fechaNac]
     );
     if (!rows[0]) return res.status(404).json({ ok: false, error: 'not_found' });
     avisarCambioEmpleado(req, antes[0], rows[0], b);
