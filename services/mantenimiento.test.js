@@ -80,3 +80,14 @@ test('frecuencia en años: misma fecha del año siguiente (29/02 → 28/02)', ()
   assert.equal(m.textoFrecuencia(1, 'anios'), 'Cada año');
   assert.equal(m.textoFrecuencia(2, 'anios'), 'Cada 2 años');
 });
+
+test('semana del mes y mes del año (método de Tareas Operativas)', () => {
+  // dic-2026 arranca martes: la 4.ª semana empieza el domingo 20 → primer día hábil lun 21
+  assert.equal(m.siguienteFecha('2026-11-10', 1, 'meses', [1, 2, 3, 4, 5], 4), '2026-12-21');
+  // feb-2026 no tiene 5.ª semana → último día permitido del mes
+  assert.equal(m.siguienteFecha('2026-01-10', 1, 'meses', null, 5), '2026-02-28');
+  // cada año en octubre (mismo día) y cada año en octubre, 1.ª semana
+  assert.equal(m.siguienteFecha('2026-03-15', 1, 'anios', null, null, 10), '2027-10-15');
+  assert.equal(m.siguienteFecha('2026-03-15', 1, 'anios', null, 1, 10), '2027-10-01');
+  assert.equal(m.textoFrecuenciaPlan({ cada_n: 1, unidad: 'anios', semana_mes: 1, mes_anio: 10 }), 'Cada año · 1.ª semana · en octubre');
+});

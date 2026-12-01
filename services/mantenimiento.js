@@ -38,10 +38,27 @@ const TIPOS_REGISTRO = {
 };
 
 // ── Puros (tests en mantenimiento.test.js) ───────────────────────────────────────────────────
-/** Próxima fecha: desde + N unidades y, si hay días permitidos, el primero que caiga en uno. */
-function siguienteFecha(desde, cadaN, unidad, diasSemana) {
+/**
+ * Próxima fecha: desde + N unidades y, si hay días permitidos, el primero que caiga en uno.
+ * Con meses o años (método de Tareas Operativas, 01/12/2026): `semanaMes` (1–5) = en esa semana del mes
+ * (la semana arranca el domingo), el primer día permitido; `mesAnio` (1–12) = con años, en ese mes.
+ */
+function siguienteFecha(desde, cadaN, unidad, diasSemana, semanaMes = null, mesAnio = null) {
   const n = Math.max(1, Number(cadaN) || 1);
   const d = new Date(`${desde}T12:00:00Z`);
+  const sem = Number(semanaMes) >= 1 && Number(semanaMes) <= 5 ? Number(semanaMes) : null;
+  const mes = unidad === 'anios' && Number(mesAnio) >= 1 && Number(mesAnio) <= 12 ? Number(mesAnio) : null;
+  if ((unidad === 'meses' || unidad === 'anios') && (sem || mes)) {
+    const y = d.getUTCFullYear() + (unidad === 'anios' ? n : 0);
+    const m = unidad === 'anios' ? (mes ? mes - 1 : d.getUTCMonth()) : d.getUTCMonth() + n;
+    const primero = new Date(Date.UTC(y, m, 1));
+    if (!sem) {
+      const ult = new Date(Date.UTC(primero.getUTCFullYear(), primero.getUTCMonth() + 1, 0)).getUTCDate();
+      primero.setUTCDate(Math.min(d.getUTCDate(), ult));
+      return ajustarDia(primero.toISOString().slice(0, 10), diasSemana);
+    }
+    return enSemanaDelMes(primero, sem, diasSemana);
+  }
   if (unidad === 'dias') d.setUTCDate(d.getUTCDate() + n);
   else if (unidad === 'semanas') d.setUTCDate(d.getUTCDate() + 7 * n);
   else {
@@ -52,6 +69,20 @@ function siguienteFecha(desde, cadaN, unidad, diasSemana) {
     d.setUTCDate(Math.min(dia, ultimo)); // 31/01 + 1 mes = 28/02
   }
   return ajustarDia(d.toISOString().slice(0, 10), diasSemana);
+}
+/** Primer día permitido de la semana N del mes (la 1ª va hasta el primer sábado). Si no existe, el último permitido del mes. */
+function enSemanaDelMes(primero, semana, diasSemana) {
+  const ok = Array.isArray(diasSemana) && diasSemana.length && diasSemana.length < 7 ? diasSemana.map(Number) : [0, 1, 2, 3, 4, 5, 6];
+  const mes = primero.getUTCMonth();
+  let nro = 1;
+  let ultimoOk = null;
+  for (const f = new Date(primero); f.getUTCMonth() === mes; f.setUTCDate(f.getUTCDate() + 1)) {
+    if (f.getUTCDay() === 0 && f.getUTCDate() > 1) nro += 1;
+    if (!ok.includes(f.getUTCDay())) continue;
+    ultimoOk = f.toISOString().slice(0, 10);
+    if (nro === semana) return ultimoOk;
+  }
+  return ultimoOk || primero.toISOString().slice(0, 10);
 }
 /** Corre la fecha hacia adelante hasta un día permitido (0 = domingo … 6 = sábado). */
 function ajustarDia(iso, diasSemana) {
@@ -64,6 +95,14 @@ function ajustarDia(iso, diasSemana) {
   }
   return iso;
 }
+const MESES_TXT = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+/** «Cada mes · 4.ª semana», «Cada año · en octubre». */
+const textoFrecuenciaPlan = (p) => {
+  let t = textoFrecuencia(p.cada_n, p.unidad);
+  if ((p.unidad === 'meses' || p.unidad === 'anios') && p.semana_mes) t += ` · ${p.semana_mes}.ª semana`;
+  if (p.unidad === 'anios' && p.mes_anio) t += ` · en ${MESES_TXT[p.mes_anio - 1]}`;
+  return t;
+};
 const textoFrecuencia = (n, u) => (Number(n) === 1
   ? { dias: 'Todos los días', semanas: 'Cada semana', meses: 'Cada mes', anios: 'Cada año' }[u]
   : `Cada ${n} ${u === 'anios' ? 'años' : u}`);
@@ -191,8 +230,55 @@ async function puestoDe(uid, bizId) {
   return rows[0] ? Number(rows[0].custom_role_id) : null;
 }
 
+/**
+ * Vencimiento automático (método de Tareas Operativas, 01/12/2026): una preventiva pendiente cuya fecha del
+ * ciclo SIGUIENTE ya llegó no se hizo a tiempo → queda «vencida» (nota «Vencimiento automático»), cada ciclo
+ * salteado deja su vencida, y queda pendiente la del ciclo actual. Así no se acumulan órdenes viejas.
+ */
+async function vencerAtrasadas(bizId) {
+  const hoy = hoyAR();
+  const { rows } = await pool.query(
+    `SELECT o.id, o.fecha, o.equipo_id, o.plan_id, o.titulo, o.descripcion, o.responsable_user_id, o.responsable_puesto_id,
+            p.cada_n, p.unidad, p.dias_semana, p.semana_mes, p.mes_anio
+       FROM mant_ordenes o JOIN mant_planes p ON p.id = o.plan_id AND p.activo AND p.deleted_at IS NULL
+       JOIN mant_equipos e ON e.id = o.equipo_id AND e.deleted_at IS NULL AND e.estado <> 'baja'
+      WHERE o.business_id = $1 AND o.estado = 'pendiente' AND o.tipo = 'preventivo' AND o.fecha < $2::date`, [bizId, hoy]);
+  for (const o of rows) {
+    const sig = (f) => siguienteFecha(f, o.cada_n, o.unidad, o.dias_semana, o.semana_mes, o.mes_anio);
+    let d = isoDe(o.fecha);
+    let prox = sig(d);
+    if (prox > hoy) continue; // todavía está dentro de su ciclo: queda atrasada, no vencida
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `UPDATE mant_ordenes SET estado = 'vencida', nota = 'Vencimiento automático', updated_at = NOW() WHERE id = $1 AND estado = 'pendiente'`, [o.id]);
+      d = prox;
+      for (let i = 0; i < 120 && (prox = sig(d)) <= hoy; i++) {
+        await client.query(
+          `INSERT INTO mant_ordenes (business_id, equipo_id, plan_id, tipo, titulo, descripcion, fecha, responsable_user_id, responsable_puesto_id, estado, nota)
+           VALUES ($1, $2, $3, 'preventivo', $4, $5, $6, $7, $8, 'vencida', 'Vencimiento automático')`,
+          [bizId, o.equipo_id, o.plan_id, o.titulo, o.descripcion, d, o.responsable_user_id, o.responsable_puesto_id]);
+        d = prox;
+      }
+      await client.query(
+        `INSERT INTO mant_ordenes (business_id, equipo_id, plan_id, tipo, titulo, descripcion, fecha, responsable_user_id, responsable_puesto_id)
+         VALUES ($1, $2, $3, 'preventivo', $4, $5, $6, $7, $8)`,
+        [bizId, o.equipo_id, o.plan_id, o.titulo, o.descripcion, d, o.responsable_user_id, o.responsable_puesto_id]);
+      await client.query('UPDATE mant_planes SET proxima = $2 WHERE id = $1', [o.plan_id, d]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[mantenimiento] vencer', o.id, e.message);
+    } finally {
+      client.release();
+    }
+  }
+}
+
 /** Las órdenes preventivas de los planes que vencen en los próximos 7 días (si no hay una abierta). */
 async function generarOrdenes(bizId) {
+  await vencerAtrasadas(bizId);
   await pool.query(
     `INSERT INTO mant_ordenes (business_id, equipo_id, plan_id, tipo, titulo, descripcion, fecha, responsable_user_id, responsable_puesto_id)
      SELECT p.business_id, p.equipo_id, p.id, 'preventivo', p.nombre, p.descripcion, p.proxima,
@@ -214,7 +300,8 @@ async function listarEquipos(req) {
             (SELECT COUNT(*) FROM mant_ordenes o WHERE o.equipo_id = e.id AND o.estado = 'pendiente' AND o.tipo = 'correctivo')::int AS fallas,
             (SELECT MIN(o.fecha) FROM mant_ordenes o WHERE o.equipo_id = e.id AND o.estado = 'pendiente') AS proxima,
             (SELECT MAX(o.hecha_at) FROM mant_ordenes o WHERE o.equipo_id = e.id AND o.estado = 'hecha') AS ultima,
-            (SELECT COUNT(*) FROM mant_planes p WHERE p.equipo_id = e.id AND p.deleted_at IS NULL AND p.activo)::int AS planes
+            (SELECT COUNT(*) FROM mant_planes p WHERE p.equipo_id = e.id AND p.deleted_at IS NULL AND p.activo)::int AS planes,
+            (SELECT MAX(r.created_at) FROM mant_registros r WHERE r.equipo_id = e.id AND r.deleted_at IS NULL AND r.tipo = 'limpieza') AS ultima_limpieza
        FROM mant_equipos e LEFT JOIN sectores s ON s.id = e.sector_id LEFT JOIN app_users u ON u.id = e.responsable_user_id
       WHERE e.business_id = $1 AND e.branch_id IS NOT DISTINCT FROM $2::bigint AND e.deleted_at IS NULL
       ORDER BY (e.estado = 'baja'), e.rubro, e.nombre`, [c.bizId, c.suc]);
@@ -227,6 +314,7 @@ function formatoEquipo(r, c) {
     responsable: r.responsable, fecha_compra: isoDe(r.fecha_compra), fecha_instalacion: isoDe(r.fecha_instalacion),
     estado: r.estado, fecha_baja: isoDe(r.fecha_baja), notas: r.notas,
     abiertas: r.abiertas ?? 0, fallas: r.fallas ?? 0, proxima: isoDe(r.proxima), ultima: r.ultima || null, planes: r.planes ?? 0,
+    ultima_limpieza: r.ultima_limpieza || null,
   };
   if (c.gestor) out.precio = num(r.precio);
   return out;
@@ -333,7 +421,8 @@ async function detalleEquipo(req) {
   const out = {
     equipo: formatoEquipo(eqRow, c),
     planes: planes.map((p) => ({
-      id: Number(p.id), nombre: p.nombre, descripcion: p.descripcion, cada_n: p.cada_n, unidad: p.unidad, frecuencia: textoFrecuencia(p.cada_n, p.unidad),
+      id: Number(p.id), nombre: p.nombre, descripcion: p.descripcion, cada_n: p.cada_n, unidad: p.unidad, frecuencia: textoFrecuenciaPlan(p),
+      semana_mes: p.semana_mes || null, mes_anio: p.mes_anio || null,
       dias_semana: p.dias_semana, responsable_user_id: p.responsable_user_id ? Number(p.responsable_user_id) : null,
       responsable_puesto_id: p.responsable_puesto_id ? Number(p.responsable_puesto_id) : null,
       responsable: p.responsable || (p.puesto ? `Puesto: ${p.puesto}` : null),
@@ -368,15 +457,18 @@ async function guardarPlan(req) {
   const puestoId = Number(b.responsable_puesto_id) || null;
   const respUser = puestoId ? null : (Number(b.responsable_user_id) || null);
   const vals = [nombre, texto(b.descripcion, 1000), cadaN, unidad, dias, respUser, !!b.nota_obligatoria, activo, proxima];
+  const semanaMes = (unidad === 'meses' || unidad === 'anios') && Number(b.semana_mes) >= 1 && Number(b.semana_mes) <= 5 ? Number(b.semana_mes) : null;
+  const mesAnio = unidad === 'anios' && Number(b.mes_anio) >= 1 && Number(b.mes_anio) <= 12 ? Number(b.mes_anio) : null;
   const planId = Number(req.params.planId) || null;
   const equipoNombre = eq[0].nombre;
-  const frec = textoFrecuencia(cadaN, unidad);
+  const frec = textoFrecuenciaPlan({ cada_n: cadaN, unidad, semana_mes: semanaMes, mes_anio: mesAnio });
   if (planId) {
     const { rows: prev } = await pool.query(`SELECT * FROM mant_planes WHERE id = $1 AND equipo_id = $2 AND deleted_at IS NULL`, [planId, equipoId]);
     if (!prev.length) fallar(404, 'plan_no_encontrado');
     await pool.query(
       `UPDATE mant_planes SET nombre = $1, descripcion = $2, cada_n = $3, unidad = $4, dias_semana = $5::smallint[], responsable_user_id = $6,
-         nota_obligatoria = $7, activo = $8, proxima = $9, responsable_puesto_id = $12 WHERE id = $10 AND equipo_id = $11 AND deleted_at IS NULL`, [...vals, planId, equipoId, puestoId]);
+         nota_obligatoria = $7, activo = $8, proxima = $9, responsable_puesto_id = $12, semana_mes = $13, mes_anio = $14
+       WHERE id = $10 AND equipo_id = $11 AND deleted_at IS NULL`, [...vals, planId, equipoId, puestoId, semanaMes, mesAnio]);
     // La orden abierta del plan sigue la nueva fecha / responsable.
     await pool.query(
       `UPDATE mant_ordenes SET fecha = $2, titulo = $3,
@@ -386,7 +478,7 @@ async function guardarPlan(req) {
     if (!activo) await pool.query(`UPDATE mant_ordenes SET estado = 'cancelada', updated_at = NOW() WHERE plan_id = $1 AND estado = 'pendiente'`, [planId]);
     const cambiosPlan = [];
     if (prev[0].nombre !== nombre) cambiosPlan.push({ label: 'Nombre', antes: prev[0].nombre, despues: nombre });
-    const frecAnt = textoFrecuencia(prev[0].cada_n, prev[0].unidad);
+    const frecAnt = textoFrecuenciaPlan(prev[0]);
     if (frecAnt !== frec) cambiosPlan.push({ label: 'Frecuencia', antes: frecAnt, despues: frec });
     if (isoDe(prev[0].proxima) !== proxima) cambiosPlan.push({ label: 'Próxima fecha', antes: isoDe(prev[0].proxima), despues: proxima });
     if (Boolean(prev[0].activo) !== activo) cambiosPlan.push({ label: 'Estado', antes: prev[0].activo ? 'Activo' : 'Pausado', despues: activo ? 'Activo' : 'Pausado' });
@@ -397,8 +489,8 @@ async function guardarPlan(req) {
     avisarAbm(req, { businessId: c.bizId, type: 'mant_plan', title: `Mantenimiento editado: ${nombre} · ${equipoNombre}`, metadata: { equipo_id: equipoId, plan_id: planId } });
   } else {
     const { rows: ins } = await pool.query(
-      `INSERT INTO mant_planes (nombre, descripcion, cada_n, unidad, dias_semana, responsable_user_id, nota_obligatoria, activo, proxima, business_id, equipo_id, created_by, responsable_puesto_id)
-       VALUES ($1,$2,$3,$4,$5::smallint[],$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`, [...vals, c.bizId, equipoId, c.uid, puestoId]);
+      `INSERT INTO mant_planes (nombre, descripcion, cada_n, unidad, dias_semana, responsable_user_id, nota_obligatoria, activo, proxima, business_id, equipo_id, created_by, responsable_puesto_id, semana_mes, mes_anio)
+       VALUES ($1,$2,$3,$4,$5::smallint[],$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, [...vals, c.bizId, equipoId, c.uid, puestoId, semanaMes, mesAnio]);
     const nuevoId = Number(ins[0]?.id) || null;
     await registrarEvento({
       bizId: c.bizId, equipoId, uid: c.uid, tipo: 'plan_alta',
@@ -460,15 +552,19 @@ async function listarOrdenes(req) {
   c.puesto = await puestoDe(c.uid, c.bizId);
   await generarOrdenes(c.bizId);
   const hasta = fechaISO(req.query.hasta) || sumarDias(hoyAR(), 14);
-  // Abiertas hasta `hasta` (incluye vencidas) + las hechas de los últimos 14 días.
+  // Calendario semanal (Tareas Operativas): todas las órdenes del rango, en cualquier estado.
+  const desde = req.query.vista === 'semana' ? fechaISO(req.query.desde) : null;
+  // Lista: abiertas hasta `hasta` (incluye atrasadas) + las hechas y las vencidas solas de los últimos 14 días.
   const { rows } = await pool.query(
     `${SELECT_ORDEN}
       WHERE o.business_id = $1 AND e.branch_id IS NOT DISTINCT FROM $5::bigint AND e.deleted_at IS NULL
-        AND ((o.estado = 'pendiente' AND o.fecha <= $2) OR (o.estado = 'hecha' AND o.hecha_at > NOW() - INTERVAL '14 days'))
+        AND (CASE WHEN $7::date IS NOT NULL THEN o.fecha BETWEEN $7::date AND $2::date
+             ELSE ((o.estado = 'pendiente' AND o.fecha <= $2) OR (o.estado = 'hecha' AND o.hecha_at > NOW() - INTERVAL '14 days')
+                   OR (o.estado = 'vencida' AND o.updated_at > NOW() - INTERVAL '14 days')) END)
         AND ($3::boolean OR o.responsable_user_id = $4 OR o.reportada_por = $4
              OR (o.responsable_puesto_id IS NULL AND o.responsable_user_id IS NULL)
              OR (o.responsable_puesto_id IS NOT NULL AND o.responsable_puesto_id = $6::bigint))
-      ORDER BY (o.estado = 'pendiente') DESC, o.urgente DESC, o.fecha, o.id`, [c.bizId, hasta, c.planifica, c.uid, c.suc, c.puesto]);
+      ORDER BY (o.estado = 'pendiente') DESC, o.urgente DESC, o.fecha, o.id`, [c.bizId, hasta, c.planifica, c.uid, c.suc, c.puesto, desde]);
   return { hoy: hoyAR(), ordenes: rows.map((o) => formatoOrden(o, c)) };
 }
 
@@ -557,7 +653,7 @@ async function cargarHistorico(req) {
       texto(b.proveedor, 80), fotoUrl, texto(b.foto_public_id, 240)]);
   const id = Number(rows[0].id);
   if (plan && (!plan.ultima || isoDe(plan.ultima) < fecha)) {
-    const prox = siguienteFecha(fecha, plan.cada_n, plan.unidad, plan.dias_semana);
+    const prox = siguienteFecha(fecha, plan.cada_n, plan.unidad, plan.dias_semana, plan.semana_mes, plan.mes_anio);
     await pool.query(`UPDATE mant_planes SET ultima = $2, proxima = GREATEST($3::date, proxima) WHERE id = $1`, [planId, fecha, prox]);
   }
   await registrarEvento({ bizId: c.bizId, equipoId, uid: c.uid, tipo: 'historico_alta', detalle: { orden_id: id, titulo, fecha, con_foto: !!fotoUrl } });
@@ -597,7 +693,7 @@ async function accionOrden(req) {
       if (p[0]) {
         const hecha = hoyAR();
         await pool.query(`UPDATE mant_planes SET ultima = $2, proxima = $3 WHERE id = $1`,
-          [o.plan_id, hecha, siguienteFecha(hecha, p[0].cada_n, p[0].unidad, p[0].dias_semana)]);
+          [o.plan_id, hecha, siguienteFecha(hecha, p[0].cada_n, p[0].unidad, p[0].dias_semana, p[0].semana_mes, p[0].mes_anio)]);
       }
     }
     // Arreglada la falla: el equipo vuelve a andar si no queda otra correctiva abierta.
@@ -642,7 +738,7 @@ async function accionOrden(req) {
     // Saltear una preventiva: el plan pasa a la siguiente fecha.
     if (o.plan_id) {
       const { rows: p } = await pool.query(`SELECT * FROM mant_planes WHERE id = $1`, [o.plan_id]);
-      if (p[0]) await pool.query(`UPDATE mant_planes SET proxima = $2 WHERE id = $1`, [o.plan_id, siguienteFecha(isoDe(o.fecha), p[0].cada_n, p[0].unidad, p[0].dias_semana)]);
+      if (p[0]) await pool.query(`UPDATE mant_planes SET proxima = $2 WHERE id = $1`, [o.plan_id, siguienteFecha(isoDe(o.fecha), p[0].cada_n, p[0].unidad, p[0].dias_semana, p[0].semana_mes, p[0].mes_anio)]);
     }
     await registrarEvento({
       bizId: c.bizId, equipoId: Number(o.equipo_id), uid: c.uid, tipo: 'orden_cancelada',
@@ -715,5 +811,5 @@ async function borrarRegistro(req) {
 module.exports = {
   contexto, listarEquipos, guardarEquipo, borrarEquipo, detalleEquipo, guardarPlan, borrarPlan,
   listarOrdenes, reportarFalla, crearOrden, accionOrden, listarRegistros, crearRegistro, borrarRegistro, cargarHistorico,
-  _puros: { siguienteFecha, ajustarDia, textoFrecuencia, cambiosEquipo, calcularResumenGasto, formatoEvento, formatoEquipo, formatoOrden },
+  _puros: { siguienteFecha, enSemanaDelMes, textoFrecuenciaPlan, ajustarDia, textoFrecuencia, cambiosEquipo, calcularResumenGasto, formatoEvento, formatoEquipo, formatoOrden },
 };
