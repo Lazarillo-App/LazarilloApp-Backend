@@ -7,6 +7,7 @@
 const pool = require('../config/db');
 const { invalidateCacheForBiz } = require('../middleware/cacheJson');
 const { avisarAbm } = require('../services/notificationService');
+const { recalcularCostoReceta } = require('../services/costoRecetaService');
 
 function safeNum(v) {
   const n = Number(v);
@@ -223,6 +224,9 @@ exports.crearPromocion = async (req, res, next) => {
       );
     }
 
+    // Costo por unidad y con merma (los que lee la tabla), igual que el resto de las recetas.
+    await recalcularCostoReceta(recetaId, client);
+
     // 9b. Persistir el objetivo % como objetivo individual del artículo-promo (pisa rubro/agrupación)
     const pctPromo = Number(porcentajeVenta) || 0;
     if (pctPromo > 0) {
@@ -431,6 +435,15 @@ exports.actualizarPromocion = async (req, res, next) => {
         WHERE id = $4`,
       [nombrePromo, Number(porcentajeVenta) || 0, Math.round(costoTotal * 10000) / 10000, recetaId]
     );
+    // Costo por unidad y con merma (los que lee la tabla) con la misma cuenta que el resto de las recetas.
+    // Antes solo se actualizaba costo_total: al cambiar la cantidad de un componente la tabla seguía
+    // mostrando el % viejo (Diego 01/12/2026: «cambié la cantidad a media y la tabla sigue mal»).
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'comensales')) {
+      const n = Math.round(Number(req.body.comensales));
+      await client.query(`UPDATE recetas SET comensales = $2 WHERE id = $1`,
+        [recetaId, Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 1]);
+    }
+    await recalcularCostoReceta(recetaId, client);
 
     // 6. Actualizar el artículo. La promo creada acá (id negativo) toma nombre y rubro de lo que lleva;
     // la que es un artículo de MaxiRest (id positivo) conserva los suyos y solo actualiza el costo.

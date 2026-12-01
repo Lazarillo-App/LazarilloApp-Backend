@@ -18,6 +18,13 @@
 //   { clave, tipo: 'guia_parche', buscar, reemplazar }
 //      → cambia un pedazo de la Guía vigente (buscar tiene que aparecer UNA vez): así no hay que
 //        reescribir las 20 mil letras para sumar una regla (17/11/2026).
+//   { clave, tipo: 'cloudinary_uso' }
+//      → solo lectura (01/12/2026): guarda en claude_sync.resultado el plan y el consumo de la cuenta
+//        de Cloudinary del servidor (créditos, almacenamiento, ancho de banda), para decidir sin
+//        pedirle el login a Diego. No escribe nada.
+//   { clave, tipo: 'manual_capitulo', id, grupo, titulo, resumen?, guia_id?, orden?, secciones }
+//      → agrega un capítulo NUEVO al Manual (30/11/2026). Si ya existe, no lo toca (alguien pudo
+//        editarlo desde el Panel super): para corregirlo se usa manual_seccion.
 //   { clave, tipo: 'manual_seccion', capitulo, seccion, campo?, buscar, reemplazar }
 //      → corrige el texto de una sección del Manual (manual_capitulos.secciones[id = seccion]);
 //        campo por defecto 'texto'. Si buscar no está (alguien ya lo editó), no toca nada.
@@ -82,6 +89,27 @@ async function aplicar(e) {
     if (!e.buscar || texto.split(e.buscar).length !== 2) return { error: 'buscar_no_unico' };
     return tablero.guardarGuia(texto.replace(e.buscar, () => e.reemplazar ?? ''), CLAUDE_USER_ID);
   }
+  if (e.tipo === 'cloudinary_uso') {
+    const cld = require('../config/cloudinary');
+    if (!cld.config().cloud_name || !cld.config().api_key) return { error: 'cloudinary_sin_configurar' };
+    let u;
+    try { u = await cld.api.usage(); } catch (err) {
+      const d = err?.error || err;
+      return { error: `cloudinary: ${d?.message || String(d)} (http ${d?.http_code ?? '?'})` };
+    }
+    const pick = (o) => (o ? { usage: o.usage, limit: o.limit, used_percent: o.used_percent } : null);
+    return {
+      plan: u.plan, last_updated: u.last_updated, credits: pick(u.credits), storage: pick(u.storage),
+      bandwidth: pick(u.bandwidth), transformations: pick(u.transformations),
+      resources: u.resources, derived_resources: u.derived_resources, media_limits: u.media_limits,
+    };
+  }
+  if (e.tipo === 'manual_capitulo') {
+    const manual = require('./manualService');
+    if (await manual.leer(e.id)) return { yaExistia: e.id };
+    const { clave, tipo, id, ...cuerpo } = e; // eslint-disable-line no-unused-vars
+    return manual.guardar(id, cuerpo, CLAUDE_USER_ID);
+  }
   if (e.tipo === 'manual_seccion') {
     const campo = e.campo || 'texto';
     const { rows } = await pool.query('SELECT secciones FROM manual_capitulos WHERE id = $1', [e.capitulo]);
@@ -111,7 +139,9 @@ async function correr() {
     let resultado;
     try {
       const r = await aplicar(e);
-      resultado = r?.error ? { error: r.error } : { ok: true, id: r?.tarea?.id ?? r?.id ?? r?.yaExistia ?? null };
+      resultado = r?.error ? { error: r.error }
+        : e.tipo === 'cloudinary_uso' ? { ok: true, uso: r }
+          : { ok: true, id: r?.tarea?.id ?? r?.id ?? r?.yaExistia ?? null };
     } catch (err) {
       resultado = { error: err.message };
     }
