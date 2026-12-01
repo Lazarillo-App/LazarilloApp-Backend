@@ -90,7 +90,13 @@ async function aplicar(e) {
     return tablero.guardarGuia(texto.replace(e.buscar, () => e.reemplazar ?? ''), CLAUDE_USER_ID);
   }
   if (e.tipo === 'cloudinary_uso') {
-    const u = await require('../config/cloudinary').api.usage();
+    const cld = require('../config/cloudinary');
+    if (!cld.config().cloud_name || !cld.config().api_key) return { error: 'cloudinary_sin_configurar' };
+    let u;
+    try { u = await cld.api.usage(); } catch (err) {
+      const d = err?.error || err;
+      return { error: `cloudinary: ${d?.message || String(d)} (http ${d?.http_code ?? '?'})` };
+    }
     const pick = (o) => (o ? { usage: o.usage, limit: o.limit, used_percent: o.used_percent } : null);
     return {
       plan: u.plan, last_updated: u.last_updated, credits: pick(u.credits), storage: pick(u.storage),
