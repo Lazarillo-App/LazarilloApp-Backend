@@ -360,6 +360,8 @@ const PORT = process.env.PORT || 4000;
     // Costo de las promos = costo de la receta de sus artículos, no su precio de venta. 11/11/2026.
     require('./services/tareasUnicas/costoPromosComponentes').programar();
     require('./services/tareasUnicas/promosDuplicadas').programar();
+    // Promos con costo por unidad desfasado (la edición solo tocaba costo_total). 01/12/2026.
+    require('./services/tareasUnicas/costoUnitarioPromos').programar();
     // Pendientes de desarrollo que deja Claude en claude/sync.json (sin login, Diego 15/11/2026).
     require('./services/claudeSync').programar();
     // Calendario de feriados único (lz_feriados): caché de los nacionales para «Sin carga». 20/11/2026.
