@@ -685,10 +685,11 @@ async function obtenerHistorico({ businessId, sucursal }) {
   const lugar = filtroSucursalSql("v", businessId, sucursal);
   // «Anual histórico» hasta hoy, todo real (Diego 29/11/2026): del mes en curso, cada año hasta el
   // mismo día que el último con ventas de este año.
-  const hoy = new Date(Date.now() - 3 * 3_600_000);
-  const anioHoy = hoy.getUTCFullYear(), mesHoy = hoy.getUTCMonth() + 1;
-  const u = await db.one(sql`SELECT EXTRACT(DAY FROM MAX(v.fecha))::int AS d FROM gestion_ventas v
-    WHERE ${lugar} AND v.fecha >= make_date(${anioHoy}::int, ${mesHoy}::int, 1) AND v.fecha < now() + interval '1 day'`);
+  // El corte es el último día CON VENTAS, no el reloj: el 1/12 a la mañana todavía no hay ventas de
+  // diciembre y el último mes con datos es noviembre (Diego 01/12/2026).
+  const u = await db.one(sql`SELECT EXTRACT(YEAR FROM MAX(v.fecha))::int AS a, EXTRACT(MONTH FROM MAX(v.fecha))::int AS m,
+    EXTRACT(DAY FROM MAX(v.fecha))::int AS d FROM gestion_ventas v WHERE ${lugar} AND v.fecha < now() + interval '1 day'`);
+  const anioHoy = u?.a ?? 0, mesHoy = u?.m ?? 0;
   const hastaDia = u?.d ?? 0;
   const [filas, ipc, parcial] = await Promise.all([
     db.many(sql`
