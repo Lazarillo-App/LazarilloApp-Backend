@@ -18,6 +18,10 @@
 //   { clave, tipo: 'guia_parche', buscar, reemplazar }
 //      → cambia un pedazo de la Guía vigente (buscar tiene que aparecer UNA vez): así no hay que
 //        reescribir las 20 mil letras para sumar una regla (17/11/2026).
+//   { clave, tipo: 'cloudinary_uso' }
+//      → solo lectura (01/12/2026): guarda en claude_sync.resultado el plan y el consumo de la cuenta
+//        de Cloudinary del servidor (créditos, almacenamiento, ancho de banda), para decidir sin
+//        pedirle el login a Diego. No escribe nada.
 //   { clave, tipo: 'manual_capitulo', id, grupo, titulo, resumen?, guia_id?, orden?, secciones }
 //      → agrega un capítulo NUEVO al Manual (30/11/2026). Si ya existe, no lo toca (alguien pudo
 //        editarlo desde el Panel super): para corregirlo se usa manual_seccion.
@@ -85,6 +89,15 @@ async function aplicar(e) {
     if (!e.buscar || texto.split(e.buscar).length !== 2) return { error: 'buscar_no_unico' };
     return tablero.guardarGuia(texto.replace(e.buscar, () => e.reemplazar ?? ''), CLAUDE_USER_ID);
   }
+  if (e.tipo === 'cloudinary_uso') {
+    const u = await require('../config/cloudinary').api.usage();
+    const pick = (o) => (o ? { usage: o.usage, limit: o.limit, used_percent: o.used_percent } : null);
+    return {
+      plan: u.plan, last_updated: u.last_updated, credits: pick(u.credits), storage: pick(u.storage),
+      bandwidth: pick(u.bandwidth), transformations: pick(u.transformations),
+      resources: u.resources, derived_resources: u.derived_resources, media_limits: u.media_limits,
+    };
+  }
   if (e.tipo === 'manual_capitulo') {
     const manual = require('./manualService');
     if (await manual.leer(e.id)) return { yaExistia: e.id };
@@ -120,7 +133,9 @@ async function correr() {
     let resultado;
     try {
       const r = await aplicar(e);
-      resultado = r?.error ? { error: r.error } : { ok: true, id: r?.tarea?.id ?? r?.id ?? r?.yaExistia ?? null };
+      resultado = r?.error ? { error: r.error }
+        : e.tipo === 'cloudinary_uso' ? { ok: true, uso: r }
+          : { ok: true, id: r?.tarea?.id ?? r?.id ?? r?.yaExistia ?? null };
     } catch (err) {
       resultado = { error: err.message };
     }
