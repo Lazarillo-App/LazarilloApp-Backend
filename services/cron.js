@@ -238,6 +238,34 @@ function startFudoCron() {
  */
 let wonaStarted = false;
 
+/**
+ * Cucina diario (01/12/2026): ventas, cubiertos, cobros y artículos de su sucursal de Cucina
+ * (services/cucinaService.js). API oficial, solo lectura, con cupo de consultas por día.
+ * - CUCINA_CRON=1 / 0 → fuerza encenderlo / apagarlo. Sin la variable, corre donde corre la ingesta.
+ * - CRON_CUCINA_SCHEDULE → default "15 5 * * *" (05:15).
+ */
+let cucinaStarted = false;
+function startCucinaCron() {
+  if (cucinaStarted) return;
+  cucinaStarted = true;
+  const forzado = process.env.CUCINA_CRON;
+  const habilitado = forzado === '1' || (forzado !== '0' && gestionCronHabilitado());
+  if (!habilitado) {
+    console.log(`[cron] Cucina diario deshabilitado en este servicio (${process.env.RENDER_SERVICE_NAME || 'local'})`);
+    return;
+  }
+  const tz = process.env.CRON_TZ || 'America/Argentina/Buenos_Aires';
+  const expr = process.env.CRON_CUCINA_SCHEDULE || '15 5 * * *';
+  console.log(`[cron] Cucina diario habilitado. TZ=${tz} schedule=${expr}`);
+  cron.schedule(expr, async () => {
+    try {
+      await require('./cucinaService').corridaDiaria();
+    } catch (e) {
+      console.error('[cron] ❌ error en Cucina diario:', e.message);
+    }
+  }, { timezone: tz });
+}
+
 function startWonaCron() {
   if (wonaStarted) return;
   wonaStarted = true;
@@ -301,6 +329,8 @@ function startGestionCron() {
   startFudoCron();
   // Wona diario: su propia llave (WONA_CRON).
   startWonaCron();
+  // Cucina diario: su propia llave (CUCINA_CRON).
+  startCucinaCron();
   // Servicios por hora: su propia llave (SERVICIOS_CRON).
   startServiciosCron();
 

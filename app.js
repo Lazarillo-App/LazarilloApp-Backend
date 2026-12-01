@@ -284,6 +284,8 @@ app.use('/api/businesses/:businessId/mercadopago', (req, res, next) => {
 app.use('/api/businesses/:businessId/mercadolibre', require('./routes/mercadolibreRoutes'));
 app.use('/api/businesses/:businessId/fudo', require('./routes/fudoRoutes'));
 app.use('/api/businesses/:businessId/wona', require('./routes/wonaRoutes'));
+// Cucina (01/12/2026): API oficial, solo lectura (services/cucinaService.js).
+app.use('/api/businesses/:businessId/cucina', require('./routes/cucinaRoutes'));
 app.use('/api/businesses/:businessId/arca', require('./routes/arcaRoutes'));
 app.use('/api/businesses/:businessId/produccion', require('./routes/produccionRoutes'));
 app.use('/api/businesses/:businessId/mantenimiento', require('./routes/mantenimientoRoutes'));

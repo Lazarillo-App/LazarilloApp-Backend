@@ -45,6 +45,8 @@ const ALLOWED_TYPES = new Set([
   'mant_falla', 'mant_orden', 'mant_equipo', 'mant_plan',
   // Wona Sports (25/11/2026)
   'wona_conectado', 'wona_desconectado', 'wona_sincronizado', 'wona_vencido',
+  // Cucina (01/12/2026)
+  'cucina_conectado', 'cucina_desconectado', 'cucina_sincronizado', 'cucina_vencido',
 ]);
 
 function safeType(type) {
