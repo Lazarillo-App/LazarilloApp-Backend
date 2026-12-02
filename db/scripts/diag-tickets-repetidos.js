@@ -25,7 +25,7 @@ async function main() {
       `SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_name ~ '^i25_compras_detalle_de_compras_[0-9]{4}$'`, [schema]);
     let filas = [];
     for (const { table_name: t } of tablas) {
-      const { rows } = await pool.query(`SELECT cod_cpb, numero1, numero2, cod_pro, proveedor, codigo, nombre, cantidad, fecha FROM "${schema}"."${t}" WHERE pdv = $1`, [pdv]);
+      const { rows } = await pool.query(`SELECT * FROM "${schema}"."${t}" WHERE pdv = $1`, [pdv]);
       filas = filas.concat(rows);
     }
     const porBase = new Map();
@@ -36,6 +36,11 @@ async function main() {
     }
     const repetidas = [...porBase].filter(([, l]) => new Set(l.map((f) => String(f.cod_pro ?? '').trim())).size > 1);
     if (!repetidas.length) { console.log(`\n${pdv} (negocio ${businessId}): sin números repetidos`); continue; }
+    // Nombre de cada proveedor (los de MaxiRest viven en suppliers con el código como id).
+    const codigos = [...new Set(repetidas.flatMap(([, l]) => l.map((f) => Number(f.cod_pro))).filter(Number.isFinite))];
+    const { rows: provs } = await pool.query(
+      `SELECT DISTINCT ON (id) id, COALESCE(nombre, razon_social) AS nombre FROM suppliers WHERE id = ANY($1::bigint[]) ORDER BY id`, [codigos]);
+    const nombreProv = new Map(provs.map((r) => [Number(r.id), r.nombre]));
     total += repetidas.length;
     console.log(`\n=== ${pdv} (negocio ${businessId}${branchId ? `, sucursal ${branchId}` : ''}): ${repetidas.length} número(s) repetido(s) ===`);
     for (const [base, lineas] of repetidas) {
@@ -44,7 +49,7 @@ async function main() {
             AND split_part(factura_key, '~', 1) = $3 AND source IS DISTINCT FROM 'lazarillo'`, [businessId, branchId ?? null, base]);
       const mezclada = enLz.some((r) => !r.factura_key.includes('~'));
       console.log(`\n· ${base} — ${mezclada ? 'MEZCLADA todavía en Lazarillo (se separa en el próximo sync)' : enLz.length ? 'ya separada' : 'no está en Lazarillo'}`);
-      console.table(lineas.map((f) => ({ proveedor: `${String(f.cod_pro ?? '').trim()} ${String(f.proveedor ?? '').trim()}`.trim(), codigo: f.codigo, insumo: f.nombre, cantidad: f.cantidad,
+      console.table(lineas.map((f) => ({ proveedor: `${String(f.cod_pro ?? '').trim()} ${nombreProv.get(Number(f.cod_pro)) || ''}`.trim(), codigo: f.codigo, insumo: f.nombre, cantidad: f.cantidad,
         fecha: f.fecha instanceof Date ? f.fecha.toISOString().slice(0, 10) : String(f.fecha ?? '').slice(0, 10) })));
     }
   }
