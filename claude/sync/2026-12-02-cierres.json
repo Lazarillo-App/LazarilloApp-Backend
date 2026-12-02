@@ -1,0 +1,22 @@
+[
+  {
+    "clave": "2026-12-02-cierre-172",
+    "tipo": "cambio",
+    "id": 172,
+    "estado": "hecha",
+    "nota": "Resuelto 02/12 (Back 42e524e): no era un insumo cruzado. En MaxiRest dos tickets de proveedores distintos tenían el mismo tipo + número (Z-1252-24112026 de MAS QUE TACOS y de FRIGORIFICO HEREFORD, cargados con la fecha como número) y la clave de la compra no llevaba el proveedor: se juntaban en una compra con el proveedor del primero. Ahora en esos números la clave lleva el proveedor (~código) y la compra mezclada se borra sola en el próximo sync. Había 133 números repetidos (2025-2026, casi todos de Comercio): se separan todos. Diagnóstico: node db/scripts/diag-tickets-repetidos.js (debería dar 0 mezclados después del sync)."
+  },
+  {
+    "clave": "2026-12-02-cierre-175",
+    "tipo": "cambio",
+    "id": 175,
+    "estado": "hecha",
+    "nota": "Hecho 02/12 (Back 63b08e5, Front b0ff0f0): Producción › Mise en place con «📋 Asignar» (se vuelve tarea con día, turno y responsable); el cocinero marca «✅ Plaza completa» desde Mis tareas al empezar o al terminar el turno, con la lista para tildar lo que falta y nota (si falta algo avisa al jefe); queda en «Mi plaza esta semana» y el jefe/dueño lo ve por persona en «Plazas marcadas» (migración 184)."
+  },
+  {
+    "clave": "2026-12-02-nota-20",
+    "tipo": "cambio",
+    "id": 20,
+    "nota": "27/11: las cuotas ya están (Pagos › «En cuotas», tarjetas en la cta cte del proveedor y aviso flotante de cuotas vencidas). Falta: varias formas de pago en un mismo pago y pagar desde el celular."
+  }
+]
