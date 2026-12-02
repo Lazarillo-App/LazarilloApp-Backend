@@ -23,6 +23,7 @@
 'use strict';
 
 const pool = require('../config/db');
+const historial = require('./historialAtras');
 const { encryptSecret, decryptSecretCompat } = require('../utils/cryptoField');
 const { rebuildSalesDailyRange } = require('./salesDailyRebuildService');
 
@@ -450,6 +451,28 @@ function avisar(businessId, args) {
  * ayer; «Traer ahora», hasta hoy. Por tramos de 31 días: si se acaba el cupo de consultas, lo hecho queda
  * guardado y el resto sigue la próxima vez.
  */
+/** Un tramo [a, b]: Panel (cajas por medio de cobro + cubiertos) y ventas por producto. 3 consultas o más (páginas). */
+async function traerTramo(con, api, a, b) {
+  const bid = con.business_id;
+  const idSuc = con.id_sucursal;
+  const params = { desde: aCucina(a), hasta: aCucina(b), id_sucursal: idSuc };
+  const res = await api.todas('/ventas/agrupado/resumen', { ...params, agrupar1: 'FECHA_CAJA' }, 'ventas');
+  const cajas = await api.todas('/administracion/cajas', params, 'cajas');
+  const filas = filasPanel(cajas, porDiaDeResumen(res), idSuc);
+  await guardarPanel(con, a, b, filas);
+  const det = ventasPorProducto(await api.todas('/ventas/agrupado/detalle', { ...params, agrupar1: 'FECHA_CAJA' }, 'ventas'));
+  // productos vendidos que ya no están en la carta: igual son artículos
+  const nombres = new Map(det.map((v) => [v.codigo, v.nombre]));
+  await guardarProductos(bid, [...nombres].map(([codigo, nombre]) => ({ codigo, nombre })), { enCarta: false });
+  await guardarVentasProducto(bid, a, b, det);
+  return {
+    panelFilas: filas.length,
+    total: Math.round(filas.reduce((s, f) => s + f.importe, 0)),
+    cubiertos: filas.reduce((s, f) => s + num(f.cub), 0),
+    ventasFilas: det.length,
+  };
+}
+
 async function sincronizar(businessId, { desde = null, hasta = null, origen = 'manual' } = {}) {
   const bid = Number(businessId);
   if (enCurso.has(bid)) return { ok: false, error: 'cucina_en_curso' };
@@ -477,20 +500,11 @@ async function sincronizar(businessId, { desde = null, hasta = null, origen = 'm
     let hastaOk = null;
     try {
       for (const [a, b] of tramos(d, h, 31)) {
-        const params = { desde: aCucina(a), hasta: aCucina(b), id_sucursal: idSuc };
-        const res = await api.todas('/ventas/agrupado/resumen', { ...params, agrupar1: 'FECHA_CAJA' }, 'ventas');
-        const cajas = await api.todas('/administracion/cajas', params, 'cajas');
-        const filas = filasPanel(cajas, porDiaDeResumen(res), idSuc);
-        await guardarPanel(con, a, b, filas);
-        resumen.panel.filas += filas.length;
-        resumen.panel.total += Math.round(filas.reduce((s, f) => s + f.importe, 0));
-        resumen.panel.cubiertos = num(resumen.panel.cubiertos) + filas.reduce((s, f) => s + num(f.cub), 0);
-        const det = ventasPorProducto(await api.todas('/ventas/agrupado/detalle', { ...params, agrupar1: 'FECHA_CAJA' }, 'ventas'));
-        // productos vendidos que ya no están en la carta: igual son artículos
-        const nombres = new Map(det.map((v) => [v.codigo, v.nombre]));
-        await guardarProductos(bid, [...nombres].map(([codigo, nombre]) => ({ codigo, nombre })), { enCarta: false });
-        await guardarVentasProducto(bid, a, b, det);
-        resumen.ventas.filas += det.length;
+        const t = await traerTramo(con, api, a, b);
+        resumen.panel.filas += t.panelFilas;
+        resumen.panel.total += t.total;
+        resumen.panel.cubiertos = num(resumen.panel.cubiertos) + t.cubiertos;
+        resumen.ventas.filas += t.ventasFilas;
         hastaOk = b;
       }
     } catch (e) {
@@ -501,6 +515,21 @@ async function sincronizar(businessId, { desde = null, hasta = null, origen = 'm
     if (traer.articulos || hastaOk) resumen.articulos = await aplicarArticulos(bid);
     if (hastaOk) await volcar(con, d, hastaOk);
     const nuevoHasta = hastaOk ? (hastaOk < ayer ? hastaOk : ayer) : null;
+
+    // De noche, con lo que sobra del cupo, el historial sigue hacia atrás (usuaria 02/12/2026). Solo cuando
+    // lo de adelante ya está al día (la primera carga puede repartirse en varias noches).
+    if (origen === 'cron' && !resumen.pendiente && nuevoHasta && nuevoHasta >= ayer) {
+      resumen.historial = await historial.avanzar({
+        source: SOURCE, bid, inicio: sumarDias(ayer, -DIAS_HISTORIAL), largo: 31, maxTramos: 12,
+        esSinCupo: (e) => e.code === 'cucina_sin_cupo',
+        traerTramo: async (a, b) => {
+          const t = await traerTramo(con, api, a, b);
+          if (t.ventasFilas) await aplicarArticulos(bid);
+          await volcar(con, a, b);
+          return t.panelFilas + t.ventasFilas;
+        },
+      });
+    }
     await pool.query(
       `UPDATE integraciones_cucina SET ultimo_sync_at = now(), ultimo_sync_error = NULL, ultimo_resumen = $3,
               ventas_hasta = CASE WHEN $2::date IS NULL THEN ventas_hasta ELSE GREATEST(COALESCE(ventas_hasta, $2::date), $2::date) END,
@@ -565,6 +594,7 @@ async function estado(businessId) {
     sincronizando: enCurso.has(Number(businessId)),
     traer: normalizarTraer(con.traer),
     productos: rows[0]?.productos || 0,
+    historial: await historial.estado(SOURCE, businessId),
   };
 }
 
@@ -604,6 +634,7 @@ async function conectar(businessId, userId, { apiKey, idSucursal, branchId = nul
 async function desconectar(businessId, userId) {
   const { rows } = await pool.query('DELETE FROM integraciones_cucina WHERE business_id = $1 RETURNING sucursal_nombre', [businessId]);
   if (!rows[0]) return { error: 'cucina_no_conectado' };
+  await historial.borrar(SOURCE, businessId);
   await avisar(businessId, {
     actorUserId: userId,
     type: 'cucina_desconectado',

@@ -21,6 +21,7 @@
 'use strict';
 
 const pool = require('../config/db');
+const historial = require('./historialAtras');
 const { encryptSecret, decryptSecretCompat } = require('../utils/cryptoField');
 const { rebuildSalesDailyRange } = require('./salesDailyRebuildService');
 
@@ -588,8 +589,22 @@ async function sincronizar(businessId, { desde = null, hasta = null, origen = 'm
       [bid, h < ayer ? h : ayer] // hoy todavía no está completo
     );
     await avisarSinVincular(bid);
+    // De noche, el historial sigue hacia atrás de a tramos (usuaria 02/12/2026): hasta 6 meses por noche,
+    // para no saturar la API de Fudo. Solo cuando lo de adelante ya está al día.
+    let hist = null;
+    if (origen === 'cron') {
+      hist = await historial.avanzar({
+        source: 'fudo', bid, inicio: sumarDias(ayer, -DIAS_HISTORIAL), largo: 30, maxTramos: 6,
+        esSinCupo: (e) => e.status === 429 || /429|rate/i.test(String(e.message)),
+        traerTramo: async (a, b) => {
+          const v = await traerVentas(con, a, b);
+          await volcar(bid, tramos(a, b, 1).map(([x]) => x));
+          return v.ventas;
+        },
+      });
+    }
     console.log(`[fudo] negocio ${bid} (${origen}): ${productos.productos} productos, ${ventas.ventas} ventas ${d}..${h}, ${volcado.filas} filas`);
-    return { ok: true, desde: d, hasta: h, productos, maestros, ventas: ventas.ventas, dias: ventas.dias.length, filas: volcado.filas };
+    return { ok: true, desde: d, hasta: h, productos, maestros, ventas: ventas.ventas, dias: ventas.dias.length, filas: volcado.filas, historial: hist };
   } catch (e) {
     await pool.query('UPDATE integraciones_fudo SET ultimo_sync_at = now(), ultimo_sync_error = $2, updated_at = now() WHERE business_id = $1',
       [bid, String(e.message).slice(0, 500)]).catch(() => {});
@@ -633,6 +648,7 @@ async function estado(businessId) {
     traer: normalizarTraer(con.traer),
     maestros_at: con.maestros_at,
     maestros_resumen: con.maestros_resumen,
+    historial: await historial.estado('fudo', businessId),
     ...rows[0],
   };
 }
@@ -706,6 +722,7 @@ async function conectar(businessId, userId, { apiKey, apiSecret, branchId = null
 async function desconectar(businessId, userId) {
   const { rowCount } = await pool.query('DELETE FROM integraciones_fudo WHERE business_id = $1', [businessId]);
   if (!rowCount) return { error: 'fudo_no_conectado' };
+  await historial.borrar('fudo', businessId);
   await avisar(businessId, {
     actorUserId: userId,
     type: 'fudo_desconectado',
