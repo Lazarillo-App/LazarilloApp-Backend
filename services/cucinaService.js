@@ -79,6 +79,29 @@ const slug = (s) => txt(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''
 
 // ───────────────────────── transformaciones (puras, con test) ─────────────────────────
 
+/**
+ * Medio de cobro de un movimiento VENTAS de la caja (probado con la API real 02/12/2026): sale de la
+ * denominación («VENTAS EN EFECTIVO» → «Efectivo», «VENTAS EN RAPPI» → «Rappi»). La cuenta destino no sirve:
+ * el efectivo va a «CAJA» y Rappi a «TRANSFERENCIA» (se mezclaba con las transferencias).
+ */
+function medioDe(d) {
+  const den = txt(d?.denominacion).replace(/^VENTAS?\s+EN\s+/i, '');
+  const crudo = den || (txt(d?.cuenta_destino).toUpperCase() === 'CAJA' ? 'Efectivo' : txt(d?.cuenta_destino)) || 'Ventas';
+  const l = crudo.toLowerCase();
+  return l.charAt(0).toUpperCase() + l.slice(1);
+}
+/** Sucursales de /servicios/configuracion/sucursales: la API real manda { Sucursales: [{ ID, DENOMINACION, ESTADO }] }. */
+function sucursalesDe(j) {
+  const lista = Array.isArray(j) ? j : Array.isArray(j?.Sucursales) ? j.Sucursales : Array.isArray(j?.sucursales) ? j.sucursales : [];
+  return lista
+    .filter((s) => !/baja|^n$/i.test(txt(s.ESTADO ?? s.estado)))
+    .map((s) => ({ id: Number(s.ID ?? s.ID_SUCURSAL ?? s.id), nombre: txt(s.DENOMINACION) || txt(s.ABREVIADO) || `Sucursal ${s.ID ?? s.ID_SUCURSAL}`,
+      abreviado: txt(s.ABREVIADO), direccion: txt(s.DIRECCION), cuit: txt(s.IDENTIFICACION) }))
+    .filter((s) => Number.isFinite(s.id) && s.id > 0);
+}
+/** ¿Hay otra página? Las ventas mandan has_more "true"/"false"; las cajas, hasMore 1/0. */
+const hayMas = (j) => /^(true|1)$/i.test(txt(j?.hasMore ?? j?.has_more));
+
 /** Comensales, tickets y total por día, del resumen agrupado por FECHA_CAJA. */
 function porDiaDeResumen(filas) {
   const m = new Map();
@@ -105,7 +128,7 @@ function filasPanel(cajas, resumenPorDia, idSucursal) {
     if (!dia) continue;
     for (const d of c.detalle || []) {
       if (txt(d.tipo_movimiento).toUpperCase() !== 'VENTAS') continue;
-      const medio = txt(d.cuenta_destino) || txt(d.denominacion) || 'Ventas';
+      const medio = medioDe(d);
       if (!porDia.has(dia)) porDia.set(dia, new Map());
       const mm = porDia.get(dia);
       mm.set(medio, num(mm.get(medio)) + num(d.importe));
@@ -209,8 +232,7 @@ function cliente(apiKey, bid = null) {
       const j = await pedir(ruta, { ...params, limit: POR_PAGINA, offset });
       const lista = Array.isArray(j?.[clave]) ? j[clave] : [];
       out.push(...lista);
-      const hay = txt(j?.hasMore ?? j?.has_more).toLowerCase() === 'true';
-      if (!hay || !lista.length) break;
+      if (!hayMas(j) || !lista.length) break;
       offset += lista.length;
     }
     return out;
@@ -518,14 +540,7 @@ async function sucursales({ apiKey }) {
   if (!k || k.length > 300) return { error: 'faltan_datos' };
   try {
     const j = await cliente(k).get('/servicios/configuracion/sucursales');
-    const lista = Array.isArray(j) ? j : Array.isArray(j?.sucursales) ? j.sucursales : [];
-    return {
-      ok: true,
-      sucursales: lista
-        .filter((s) => !/baja/i.test(txt(s.ESTADO)))
-        .map((s) => ({ id: Number(s.ID_SUCURSAL), nombre: txt(s.DENOMINACION) || txt(s.ABREVIADO), abreviado: txt(s.ABREVIADO), direccion: txt(s.DIRECCION), cuit: txt(s.IDENTIFICACION) }))
-        .filter((s) => Number.isFinite(s.id)),
-    };
+    return { ok: true, sucursales: sucursalesDe(j) };
   } catch (e) {
     return { error: e.code || 'cucina_error', message: e.code === 'cucina_clave_invalida' ? 'Cucina no aceptó esa API Key.' : 'No pude hablar con Cucina. Probá de nuevo en unos minutos.' };
   }
@@ -611,4 +626,5 @@ module.exports = {
   // para tests y scripts
   _isoDeCucina: isoDeCucina, _aCucina: aCucina, _tramos: tramos, _porDiaDeResumen: porDiaDeResumen, _filasPanel: filasPanel,
   _ventasPorProducto: ventasPorProducto, _productosDeCarta: productosDeCarta, _articuloDe: articuloDe, _normalizarTraer: normalizarTraer,
+  _medioDe: medioDe, _sucursalesDe: sucursalesDe, _hayMas: hayMas,
 };

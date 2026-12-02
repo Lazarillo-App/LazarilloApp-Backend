@@ -26,7 +26,7 @@ test('Panel: una fila por día y medio de cobro; cubiertos en la fila más grand
       { tipo_movimiento: 'SALDO FINAL', cuenta_destino: 'SALDOS DE CAJA', importe: 258110 },
     ] },
     { fecha_inicio: '01-05-2026 19:00:00', detalle: [
-      { tipo_movimiento: 'VENTAS', cuenta_destino: 'CAJA', importe: 20000 },
+      { tipo_movimiento: 'VENTAS', denominacion: 'VENTAS EN PESOS', cuenta_destino: 'CAJA', importe: 20000 },
     ] },
   ];
   const resumen = c._porDiaDeResumen([
@@ -35,15 +35,27 @@ test('Panel: una fila por día y medio de cobro; cubiertos en la fila más grand
   ]);
   const f = c._filasPanel(cajas, resumen, 2013);
   assert.equal(f.length, 3);
-  assert.equal(f[0].cobro, 'PEDIDOS YA');
+  assert.equal(f[0].cobro, 'Pedidos ya online');
   assert.equal(f[0].importe, 141878);
   assert.equal(f[0].cub, '42');
-  assert.equal(f[1].cobro, 'CAJA');
+  assert.equal(f[1].cobro, 'Pesos');
   assert.equal(f[1].importe, 70000);
   assert.equal(f[1].cub, null);
   assert.equal(f[2].fecha, '2026-05-02 12:00:00');
   assert.equal(f[2].importe, 90000);
-  assert.equal(f[0].rowId, 'cucina-2013-2026-05-01-pedidos-ya');
+  assert.equal(f[0].rowId, 'cucina-2013-2026-05-01-pedidos-ya-online');
+});
+
+test('respuestas reales de la API (02/12/2026): medios, sucursales y páginas', () => {
+  assert.equal(c._medioDe({ denominacion: 'VENTAS EN EFECTIVO', cuenta_destino: 'CAJA' }), 'Efectivo');
+  assert.equal(c._medioDe({ denominacion: 'VENTAS EN RAPPI', cuenta_destino: 'TRANSFERENCIA' }), 'Rappi');
+  assert.equal(c._medioDe({ denominacion: 'VENTAS EN TARJETA (solo en el local)', cuenta_destino: 'TARJETA' }), 'Tarjeta (solo en el local)');
+  assert.equal(c._medioDe({ cuenta_destino: 'CAJA' }), 'Efectivo');
+  assert.deepEqual(c._sucursalesDe({ Sucursales: [{ ID: 2251, DENOMINACION: 'RENATO', ESTADO: 'S' }, { ID: 9, DENOMINACION: 'VIEJA', ESTADO: 'N' }] }).map((s) => [s.id, s.nombre]), [[2251, 'RENATO']]);
+  assert.equal(c._hayMas({ hasMore: 0 }), false);
+  assert.equal(c._hayMas({ hasMore: 1 }), true);
+  assert.equal(c._hayMas({ has_more: 'true' }), true);
+  assert.equal(c._hayMas({ has_more: 'false' }), false);
 });
 
 test('ventas por producto y día; artículo = 700000000 + código', () => {
