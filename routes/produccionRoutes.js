@@ -57,6 +57,8 @@ router.get('/panel', r(svc.panel));
 // Etapa 2: mise en place, mermas, desperdicios y consumos
 router.get('/mise', r(reg.listarMise));
 router.put('/mise/:plazaId', r(reg.guardarMise));
+router.get('/plazas/controles', r(reg.listarControles));
+router.post('/plazas/:plazaId/control', r(reg.marcarPlaza));
 router.get('/mermas', r(reg.listarMermas));
 router.post('/mermas', r(reg.crearMerma));
 router.get('/mermas/insumo/:insumoId', r(reg.mermaDeInsumo));

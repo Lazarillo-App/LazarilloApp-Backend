@@ -69,6 +69,56 @@ async function guardarMise(req) {
   return { ok: true, items: limpios.length };
 }
 
+// ── Plaza completa (usuaria 02/12/2026) ─────────────────────────────────────────────────────────
+// El cocinero marca su plaza al empezar o al terminar el turno: todo lo del mise en place está, o qué faltaba.
+// Cualquiera de cocina marca; queda a su nombre. El jefe/dueño/admin ve las de todos; el resto, las suyas.
+const MOMENTOS = ['inicio', 'fin'];
+async function marcarPlaza(req) {
+  const c = await contextoDe(req);
+  const plazaId = Number(req.params.plazaId);
+  const { rows: pz } = await pool.query(`SELECT id, nombre FROM plazas WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL`, [plazaId, c.bizId]);
+  if (!pz.length) fallar(404, 'plaza_no_encontrada');
+  const b = req.body || {};
+  const momento = MOMENTOS.includes(b.momento) ? b.momento : fallar(400, 'momento_invalido', 'Elegí si es al empezar o al terminar el turno');
+  const fecha = fechaISO(b.fecha) || new Date().toISOString().slice(0, 10);
+  const { rows: mise } = await pool.query(`SELECT nombre FROM produccion_mise WHERE business_id = $1 AND plaza_id = $2`, [c.bizId, plazaId]);
+  const enLista = new Set(mise.map((m) => m.nombre));
+  const faltantes = (Array.isArray(b.faltantes) ? b.faltantes : []).map((x) => String(x || '').trim().slice(0, 120)).filter((x) => x && enLista.has(x));
+  const nota = String(b.nota || '').trim().slice(0, 500) || null;
+  const turno = Number(b.turno_id) || null;
+  const { rows } = await pool.query(
+    `INSERT INTO produccion_plaza_controles (business_id, branch_id, plaza_id, fecha, turno_id, momento, completa, faltantes, items, nota, user_id)
+     VALUES ($1, $2::bigint, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11) RETURNING id`,
+    [c.bizId, c.suc, plazaId, fecha, turno, momento, !faltantes.length, JSON.stringify(faltantes), mise.length, nota, c.uid]);
+  // Si faltaba algo, que se enteren el jefe y el dueño (como un desperdicio o un cambio).
+  if (faltantes.length) {
+    avisarCadenaSinEsperar(c, {
+      type: 'produccion_nota', title: `Plaza ${pz[0].nombre} incompleta`,
+      message: `${momento === 'inicio' ? 'Al empezar' : 'Al terminar'} el turno faltaba: ${faltantes.join(', ')}${nota ? ` · ${nota}` : ''}`.slice(0, 300),
+      metadata: { kind: 'produccion_plaza', plaza_id: plazaId, control_id: Number(rows[0].id) },
+    });
+  }
+  return { ok: true, id: Number(rows[0].id), completa: !faltantes.length };
+}
+
+async function listarControles(req) {
+  const c = await contextoDe(req);
+  const { desde, hasta } = rango(req);
+  const soloMias = !c.planifica || req.query.mias === '1';
+  const { rows } = await pool.query(
+    `SELECT pc.id, pc.plaza_id, p.nombre AS plaza, pc.fecha::text AS fecha, pc.turno_id, t.nombre AS turno, pc.momento, pc.completa,
+            pc.faltantes, pc.items, pc.nota, pc.user_id, ${nombreUsuario} AS usuario, pc.created_at
+       FROM produccion_plaza_controles pc
+       LEFT JOIN plazas p ON p.id = pc.plaza_id
+       LEFT JOIN produccion_turnos t ON t.id = pc.turno_id
+       LEFT JOIN app_users u ON u.id = pc.user_id
+      WHERE pc.business_id = $1 AND pc.branch_id IS NOT DISTINCT FROM $2::bigint AND pc.fecha BETWEEN $3 AND $4
+        AND ($5::boolean IS FALSE OR pc.user_id = $6)
+      ORDER BY pc.fecha DESC, pc.created_at DESC LIMIT 500`,
+    [c.bizId, c.suc, desde, hasta, soloMias, c.uid]);
+  return { desde, hasta, controles: rows.map((r) => ({ ...r, id: Number(r.id), user_id: r.user_id ? Number(r.user_id) : null, turno_id: r.turno_id ? Number(r.turno_id) : null })) };
+}
+
 // ── Mermas ───────────────────────────────────────────────────────────────────────────────────
 async function listarMermas(req) {
   const c = await contextoDe(req);
@@ -259,6 +309,7 @@ async function consumos(req) {
 }
 
 module.exports = {
+  marcarPlaza, listarControles,
   listarMise, guardarMise, listarMermas, crearMerma, mermaDeInsumo, listarDesperdicios, crearDesperdicio, borrarRegistro, consumos,
   _puros: { aBase, sumarConsumos },
 };
