@@ -236,7 +236,7 @@ async function pasarFacturaACostos(tx, ctx, p, anterior = null) {
     const { rows: yaEsta } = await client.query(
       `SELECT 1 FROM purchases
         WHERE business_id = $1 AND source IS DISTINCT FROM 'lazarillo' AND proveedor_id = $2
-          AND regexp_replace(regexp_replace(UPPER(factura_key), '^NC[ABC]?', 'NC'), '-0+(?=[0-9])', '-', 'g') = $3
+          AND regexp_replace(regexp_replace(UPPER(split_part(factura_key, '~', 1)), '^NC[ABC]?', 'NC'), '-0+(?=[0-9])', '-', 'g') = $3
           AND ($4::boolean OR fecha::date = $5::date)
         LIMIT 1`,
       [businessId, proveedorId, base, !/^Z/.test(base), f.fecha]

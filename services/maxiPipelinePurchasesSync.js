@@ -206,10 +206,26 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
 
   const factoresPorCodigo = await construirFactoresEnvase(schema);
 
+  // Mismo número, distinto proveedor (usuaria 02/12/2026, Comercio): en MaxiRest dos tickets de dos
+  // proveedores pueden tener el mismo tipo + número (los cargan con la fecha como número: Z-1252-24112026
+  // de MAS QUE TACOS y de FRIGORIFICO HEREFORD). La clave sin proveedor los juntaba en UNA compra con el
+  // proveedor del primero, y la bondiola de Hereford aparecía comprada a Mas Que Tacos. Solo en esos
+  // números repetidos la clave lleva el proveedor («~3123», como las facturas del Panel); el resto queda
+  // igual, así no cambia ninguna compra que ya estaba bien.
+  const provsPorBase = new Map();
+  for (const f of filas) {
+    const base = facturaKeyDe(f.cod_cpb, f.numero1, f.numero2);
+    if (!provsPorBase.has(base)) provsPorBase.set(base, new Set());
+    provsPorBase.get(base).add(String(f.cod_pro ?? '').trim());
+  }
+  const repetidas = [...provsPorBase].filter(([, provs]) => provs.size > 1).map(([base]) => base);
+  const repetida = new Set(repetidas);
+
   // Agrupar en facturas — misma forma que ya espera upsertPurchasesBatch.
   const porFactura = new Map();
   for (const f of filas) {
-    const key = facturaKeyDe(f.cod_cpb, f.numero1, f.numero2);
+    const base = facturaKeyDe(f.cod_cpb, f.numero1, f.numero2);
+    const key = repetida.has(base) ? `${base}~${String(f.cod_pro ?? '').trim()}` : base;
     if (!porFactura.has(key)) {
       porFactura.set(key, { numero: key, proveedor: f.cod_pro, items: [] });
     }
@@ -267,7 +283,7 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
   const clavePanel = (base, proveedor, fecha) => (/^Z-/.test(base) ? `${base}|${proveedor}|${fecha}` : `${base}|${proveedor}`);
   const yaEnPanel = new Set(delPanel.map((r) => clavePanel(r.base, Number(r.proveedor_id), r.fecha)));
   const normalizarBase = (key) => {
-    const [tipo, n1, n2] = String(key).split('-');
+    const [tipo, n1, n2] = String(key).split('~')[0].split('-');
     return `${tipo.trim().toUpperCase().replace(/^NC[ABC]?$/, 'NC')}-${Number(n1)}-${Number(n2)}`;
   };
   const diaDe = (v) => {
@@ -289,10 +305,21 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
   }
 
   if (dryRun) {
-    return { pdv, branchId, facturas: facturas.length, salteadasPanel, fechasDeFactura, items: filas.length, sinInsumo, pagos: pagosResultado };
+    return { pdv, branchId, facturas: facturas.length, salteadasPanel, fechasDeFactura, items: filas.length, sinInsumo, repetidas, pagos: pagosResultado };
   }
 
   const resultadoCompras = await upsertPurchasesBatch(businessId, facturas, insumoMap, branchId);
+
+  // La compra vieja que juntaba los tickets repetidos (clave sin proveedor) se borra: sus renglones ya
+  // entraron arriba, cada uno con su proveedor. Solo las de MaxiRest; las del Panel no se tocan.
+  let mezcladasBorradas = 0;
+  if (repetidas.length) {
+    const { rowCount } = await pool.query(
+      `DELETE FROM purchases WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $2::bigint
+          AND factura_key = ANY($3::text[]) AND source IS DISTINCT FROM 'lazarillo'`,
+      [businessId, branchId ?? null, repetidas]);
+    mezcladasBorradas = rowCount;
+  }
 
   return {
     pdv,
@@ -302,6 +329,8 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
     fechasDeFactura,
     items: filas.length,
     sinInsumo,
+    repetidas: repetidas.length,
+    mezcladasBorradas,
     compras: resultadoCompras,
     pagos: pagosResultado,
   };
@@ -421,4 +450,4 @@ async function syncPagosDeNegocio(businessId, pdv, schema, branchId, { dryRun = 
   return { insertados, dryRun };
 }
 
-module.exports = { syncComprasDeNegocio, listarCodigosSinInsumo, PDV_MAP };
+module.exports = { syncComprasDeNegocio, listarCodigosSinInsumo, PDV_MAP, _syncComprasDePdv: syncComprasDePdv };
