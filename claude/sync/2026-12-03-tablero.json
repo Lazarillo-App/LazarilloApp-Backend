@@ -1,0 +1,37 @@
+[
+  {
+    "clave": "2026-12-03-cierre-147",
+    "tipo": "cambio",
+    "id": 147,
+    "estado": "hecha",
+    "nota": "Ya estaba resuelto desde el 20/11 (Back 13d9eb6, #274): la receta de la promo se guarda en el local donde se edita; después #275 (crear y desarmar por local) y #309 (recalcular costo por unidad). Revisado 03/12: está en main."
+  },
+  {
+    "clave": "2026-12-03-cierre-167",
+    "tipo": "cambio",
+    "id": 167,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 8d4e3ca): agrupación automática «A revisar» en Artículos (debajo de Venden poco), sin gestión manual, agrupada por motivo: «Cuesta más de lo que se cobra», «Costo % muy alto (más de 45 %)» y «Vende y no tiene costo» (solo los que vendieron en el período). Mismo costo y precio que la tabla (receta ÷ porciones o costo del POS; precio de la lista de la sucursal), sin discontinuados. Panel lateral con cuántos hay por motivo y cuánto se vendió sin costo. A confirmar con Diego: el umbral de 45 % (constante COSTO_PCT_ALTO)."
+  },
+  {
+    "clave": "2026-12-03-cierre-14",
+    "tipo": "cambio",
+    "id": 14,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Back 46612e3, Front f9bbe2a, migración 186): en «Ver factura» una factura de MaxiRest tiene «Editar» (renglones, insumos, cantidades, IVA, número, proveedor). Al guardar se borran sus filas de MaxiRest (14, 25 y sin concepto) y su compra en costos, entra la versión de Lazarillo, y la clave original queda en gestion_maxirest_reemplazadas: ni el import ni el sync de costos la vuelven a traer, aunque se le cambie el número o el proveedor. Con pagos no se puede cambiar número ni proveedor (los pagos del informe 80 van por número + proveedor). Eliminar sigue solo para las de Lazarillo."
+  },
+  {
+    "clave": "2026-12-03-cierre-113",
+    "tipo": "cambio",
+    "id": 113,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 801c01b, Back bc6d6f5): en el panel del food cost, debajo del real, el TEÓRICO = unidades «Todo» (ventas + salidas de stock) × costo de la receta de hoy ÷ ventas de lo que tiene costo, con la diferencia «real +X pts sin explicar por las recetas» y qué % de lo vendido cubre. Por mes (13 meses) y por período, para cada KPI (General y áreas), compu y celular, con paso en la guía. El real sigue siendo compras ÷ ventas (aproximado hasta que haya Stock). Pendiente: el tercer tipo (food cost OBJETIVO) a confirmar con Diego."
+  },
+  {
+    "clave": "2026-12-03-cierre-2",
+    "tipo": "cambio",
+    "id": 2,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 2f189b0, Panel › tarjeta Equilibrio): debajo del equilibrio del mes, «teórico X M»: el mismo cálculo cambiando la mercadería variable comprada por el consumo teórico (food cost teórico del General × ventas); los fijos no cambian. El globo explica de dónde sale. Para probar con abril del Bar (hoy 81,6 M): elegir abril en el Panel. Cuando esté Stock, el consumo real va en el mismo lugar."
+  }
+]
