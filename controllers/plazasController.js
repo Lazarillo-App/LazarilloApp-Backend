@@ -357,7 +357,8 @@ exports.create = async (req, res, next) => {
     if (!(await sectoresGestionables(req, bizId)).includes(sectorId)) return res.status(403).json({ ok: false, error: 'forbidden' });
     const nombre = String(req.body?.nombre || '').trim().slice(0, 60);
     if (!sectorId || !nombre) return res.status(400).json({ ok: false, error: 'datos_incompletos' });
-    const { rows: sec } = await pool.query('SELECT 1 FROM sectores WHERE id = $1 AND business_id = $2', [sectorId, bizId]);
+    // «Todos» (fijo) no es un puesto: una plaza va siempre en un sector propio (Diego 03/12/2026).
+    const { rows: sec } = await pool.query('SELECT 1 FROM sectores WHERE id = $1 AND business_id = $2 AND COALESCE(es_fijo, FALSE) = FALSE', [sectorId, bizId]);
     if (!sec.length) return res.status(400).json({ ok: false, error: 'sector_invalido' });
     const { rows } = await pool.query(
       `INSERT INTO plazas (business_id, sector_id, nombre) VALUES ($1, $2, $3) RETURNING id`, [bizId, sectorId, nombre]);
@@ -369,7 +370,8 @@ exports.create = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-/** PUT /businesses/:businessId/plazas/:id  { nombre?, articleIds? | casillas?, mostrar? } — casillas: [articleId|null] con lugares vacíos. — mostrar: 'peso' | 'obs' | 'ambos', para toda la plaza. */
+/** PUT /businesses/:businessId/plazas/:id  { nombre?, sectorId?, articleIds? | casillas?, mostrar? } — sectorId: pasarla a otro sector (Diego 03/12/2026). */
+/** Casillas y mostrar: — casillas: [articleId|null] con lugares vacíos. — mostrar: 'peso' | 'obs' | 'ambos', para toda la plaza. */
 exports.update = async (req, res, next) => {
   try {
     const bizId = num(req.businessId);
@@ -379,6 +381,17 @@ exports.update = async (req, res, next) => {
     const nombre = String(req.body?.nombre || plaza.nombre).trim().slice(0, 60);
     const mostrar = req.body?.mostrar == null ? null : String(req.body.mostrar);
     if (mostrar != null && !MOSTRAR.includes(mostrar)) return res.status(400).json({ ok: false, error: 'datos_invalidos' });
+    // Cambiar de sector: el nuevo tiene que ser del negocio, propio (no «Todos») y gestionable por quien edita.
+    const nuevoSector = num(req.body?.sectorId);
+    if (nuevoSector && nuevoSector !== Number(plaza.sector_id)) {
+      if (!(await sectoresGestionables(req, bizId)).includes(nuevoSector)) return res.status(403).json({ ok: false, error: 'forbidden' });
+      const { rows: sec } = await pool.query(
+        'SELECT nombre FROM sectores WHERE id = $1 AND business_id = $2 AND COALESCE(es_fijo, FALSE) = FALSE', [nuevoSector, bizId]);
+      if (!sec.length) return res.status(400).json({ ok: false, error: 'sector_invalido' });
+      await pool.query('UPDATE plazas SET sector_id = $1, updated_at = NOW() WHERE id = $2 AND business_id = $3', [nuevoSector, plaza.id, bizId]);
+      avisarAbm(req, { businessId: bizId, type: 'plaza_update', title: `Plaza ${nombre}: ${plaza.sector_nombre || 'sin sector'} → ${sec[0].nombre}`,
+        metadata: { scope: 'plaza', ids: [plaza.id] } });
+    }
     await pool.query('UPDATE plazas SET nombre = $1, mostrar = COALESCE($3, mostrar), updated_at = NOW() WHERE id = $2 AND business_id = $4',
       [nombre, plaza.id, mostrar, bizId]);
     if (Array.isArray(req.body?.casillas)) await guardarCasillas(plaza.id, req.body.casillas);
