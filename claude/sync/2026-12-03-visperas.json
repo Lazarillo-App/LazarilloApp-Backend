@@ -1,0 +1,18 @@
+[
+  {
+    "clave": "2026-12-03-visperas-01",
+    "tipo": "manual_seccion",
+    "capitulo": "cronogramas",
+    "seccion": "feriados-y-eventos",
+    "buscar": "y se actualizan solos cuando sale un decreto.",
+    "reemplazar": "y se actualizan solos cuando sale un decreto. El día anterior a cada feriado queda marcado solo como **Pre feriado** (si el feriado sigue al día siguiente, solo el primero)."
+  },
+  {
+    "clave": "2026-12-03-visperas-02",
+    "tipo": "manual_seccion",
+    "capitulo": "nomina",
+    "seccion": "de-donde-sale",
+    "buscar": "Lo que edites acá no se pisa.",
+    "reemplazar": "Lo que edites acá no se pisa. Los que cargues a mano para armar cronogramas no figuran en la nómina (tocá **Ver** si los querés ver), pero los seguís usando en Cronogramas."
+  }
+]
