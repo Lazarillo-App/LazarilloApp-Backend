@@ -75,6 +75,21 @@ router.put('/pagadores', manejar(async (req) => {
 // «otro PDV puede ser cualquiera de la organización, incluso el Bar»).
 router.get('/destinos', manejar(async (req) => ({ destinos: await svc.destinosOrg(bid(req)) })));
 
+// «Deshacer el día» (usuaria 03/12/2026): body { fecha: 'YYYY-MM-DD' } → los traslados de esa fecha vuelven a su
+// PDV de origen. El resto del trabajo del día (conciliaciones a mano, formas, saldadas) lo limpia el front.
+router.post('/traslados/deshacer-dia', manejar(async (req) => {
+  const r = await svc.deshacerTrasladosDelDia(bid(req), req.sucursal, req.body?.fecha);
+  if (r.error) return r;
+  if (r.devueltos) {
+    const ns = require('../services/notificationService');
+    ns.avisarAbm(req, { businessId: bid(req), type: 'conciliacion_traslado',
+      title: `Conciliación: se deshizo el ${String(req.body.fecha).split('-').reverse().join('/')}`,
+      message: `${r.devueltos} registro${r.devueltos === 1 ? '' : 's'} mandado${r.devueltos === 1 ? '' : 's'} a otro PDV volvi${r.devueltos === 1 ? 'ó' : 'eron'} a su origen.`,
+      metadata: { link: '/conciliacion', desde: req.sucursal } });
+  }
+  return { ...r, traslados: await svc.trasladosDe(bid(req), req.sucursal) };
+}));
+
 // body: { haciaBid?: negocio destino (de la misma organización; por defecto este), hacia: sucursal destino,
 //         items: [{ tipo: 'ventas'|'banco'|'pagos', clave, fila }] }
 router.post('/traslados', manejar(async (req) => {
