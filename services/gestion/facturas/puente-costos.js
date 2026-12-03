@@ -205,8 +205,34 @@ async function sacar(client, businessId, claveFactura) {
   return rows.map((r) => Number(r.insumo_id));
 }
 
+// Factura de MaxiRest editada en Lazarillo (#14): su compra de MaxiRest sale de los costos (entra la
+// versión de Lazarillo). Se busca como en el control «¿MaxiRest ya la trajo?» de abajo: número sin
+// ceros ni letra de NC + proveedor; en tickets (repiten número) además alguna de sus fechas.
+// Devuelve la clave base («A-2-69930»), el proveedor y los insumos que tenía (hay que recalcularlos).
+async function sacarMaxirestDeCostos(client, businessId, { comprobante, codigo, fechas = [] }) {
+  const clave = claveDesdeComprobante(comprobante, codigo, fechas[0] ?? null);
+  const proveedorId = proveedorNumerico(codigo);
+  if (!clave || proveedorId == null) return { base: null, proveedorId, insumos: [] };
+  const base = clave.split('~')[0];
+  const { rows: compras } = await client.query(
+    `SELECT id FROM purchases
+      WHERE business_id = $1 AND source IS DISTINCT FROM 'lazarillo' AND proveedor_id = $2
+        AND regexp_replace(regexp_replace(UPPER(split_part(factura_key, '~', 1)), '^NC[ABC]?', 'NC'), '-0+(?=[0-9])', '-', 'g') = $3
+        AND ($4::boolean OR fecha::date = ANY($5::date[]))`,
+    [businessId, proveedorId, base, !/^Z/.test(base), fechas]
+  );
+  const ids = compras.map((r) => r.id);
+  if (!ids.length) return { base, proveedorId, insumos: [] };
+  const { rows } = await client.query(
+    'SELECT DISTINCT insumo_id FROM purchase_items WHERE purchase_id = ANY($1::bigint[]) AND insumo_id IS NOT NULL', [ids]);
+  await client.query('DELETE FROM purchase_items WHERE purchase_id = ANY($1::bigint[])', [ids]);
+  await client.query('DELETE FROM purchases WHERE id = ANY($1::bigint[])', [ids]);
+  return { base, proveedorId, insumos: rows.map((r) => Number(r.insumo_id)) };
+}
+
 // Alta o edición. `anterior`: { comprobante, codigo, fecha } de lo que había antes de editar.
-async function pasarFacturaACostos(tx, ctx, p, anterior = null) {
+// `sacadosMaxirest`: insumos de la compra de MaxiRest que esta factura reemplaza (se recalculan).
+async function pasarFacturaACostos(tx, ctx, p, anterior = null, { sacadosMaxirest = [] } = {}) {
   const client = tx.cliente;
   const { businessId, organizationId } = ctx;
   const { armado, proveedorCodigo, f } = p;
@@ -214,7 +240,7 @@ async function pasarFacturaACostos(tx, ctx, p, anterior = null) {
 
   const bizInsumos = await resolverBizInsumos(client, businessId);
   const claveAnterior = anterior ? claveDesdeComprobante(anterior.comprobante, anterior.codigo, anterior.fecha) : null;
-  const sacados = claveAnterior ? await sacar(client, businessId, claveAnterior) : [];
+  const sacados = [...new Set([...(claveAnterior ? await sacar(client, businessId, claveAnterior) : []), ...sacadosMaxirest])];
 
   const cerrar = async (resultado, tocados = []) => {
     const pendientes = sacados.filter((id) => !tocados.includes(id));
@@ -292,7 +318,7 @@ async function sacarFacturaDeCostos(tx, { businessId }, { comprobante, codigo, f
 }
 
 module.exports = {
-  pasarFacturaACostos, sacarFacturaDeCostos, armarFacturasCosteo, proveedorNumerico, claveDesdeComprobante, BASE_PROVEEDOR_PANEL,
+  pasarFacturaACostos, sacarFacturaDeCostos, sacarMaxirestDeCostos, armarFacturasCosteo, proveedorNumerico, claveDesdeComprobante, BASE_PROVEEDOR_PANEL,
   // Para db/scripts/gestion-facturas-viejas-a-costos.js (prueba de solo lectura).
   resolverBizInsumos, mapaInsumos, facturaAplica,
 };

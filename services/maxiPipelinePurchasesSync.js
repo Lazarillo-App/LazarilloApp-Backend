@@ -293,8 +293,16 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
     }
     return String(v ?? '').slice(0, 10);
   };
+  // Facturas de MaxiRest editadas en Lazarillo (#14): manda la versión de Lazarillo aunque tenga otro
+  // número o proveedor; la de MaxiRest no vuelve a entrar.
+  const { rows: reemplazadas } = await pool.query(
+    `SELECT comprobante, codigo FROM gestion_maxirest_reemplazadas WHERE business_id = $1 AND tabla = 'costos'`,
+    [businessId]
+  ).catch(() => ({ rows: [] }));
+  const yaReemplazada = new Set(reemplazadas.map((r) => `${r.comprobante}|${Number(r.codigo)}`));
   const todas = [...porFactura.values()];
-  const facturas = todas.filter((f) => !yaEnPanel.has(clavePanel(normalizarBase(f.numero), Number(f.proveedor), diaDe(f.items[0]?.fecha))));
+  const facturas = todas.filter((f) => !yaEnPanel.has(clavePanel(normalizarBase(f.numero), Number(f.proveedor), diaDe(f.items[0]?.fecha)))
+    && !yaReemplazada.has(`${normalizarBase(f.numero)}|${Number(f.proveedor)}`));
   const salteadasPanel = todas.length - facturas.length;
 
   let sinInsumo = 0;

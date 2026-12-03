@@ -25,7 +25,7 @@ const { claveFactura, imputarFacturas, combinarPagos, numeroPago } = require('./
 const { leerInsumos, renderConfigurado } = require('./render/db');
 const { ErrorDatos } = require('./dashboard/resultados-api');
 const { reaplicarReglasActivas } = require('./apertura/motor');
-const { pasarFacturaACostos, sacarFacturaDeCostos } = require('./facturas/puente-costos');
+const { pasarFacturaACostos, sacarFacturaDeCostos, sacarMaxirestDeCostos } = require('./facturas/puente-costos');
 
 // Transacción de una carga + reparto de las filas que dejó (el trabajo las anota en `ids`).
 async function conReparto(ctx, trabajo) {
@@ -269,7 +269,8 @@ async function leerFactura(cliente, businessId, rowId) {
   );
   // Renglones de insumos sin rubro en MaxiRest: suman en Resultados por render/sin-concepto.js.
   const sinConcepto = filas.some((f) => f.origen === 'sin-concepto' && (f.codCga ?? '0') === '0'); // las ya reclasificadas no
-  return { rowId, origen: esLz ? 'lazarillo' : 'maxirest', editable: esLz && proveedorId != null, estimado: leido.estimado, proveedorId, factura: leido.factura, totalFilas, sinConcepto };
+  // Las de MaxiRest también se editan (#14): al guardar pasa a mandar la versión de Lazarillo.
+  return { rowId, origen: esLz ? 'lazarillo' : 'maxirest', editable: proveedorId != null, estimado: leido.estimado, proveedorId, factura: leido.factura, totalFilas, sinConcepto };
 }
 
 // ── Pagos al proveedor ("Registrar el pago ahora") ────────────────────────────
@@ -365,7 +366,7 @@ async function editarFactura({ organizationId, businessId, usuario, rowId, body 
   return conReparto(ctx, async (tx, ids) => {
     const fa = await facturaDeFila(tx, businessId, rowId);
     if (!fa) throw rechazo('No existe la factura', 404);
-    if (!fa.esLz) throw rechazo('Es de MaxiRest: se modifica en MaxiRest', 403);
+    if (!fa.esLz) return editarDeMaxirest(tx, ids, ctx, usuario, fa, body);
     const antes = { comprobante: fa.c.comprobante, codigo: fa.c.codigo, fecha: fa.c.fecha };
     const filasAntes = await tx.many(sql`
       SELECT "rowId" FROM gestion_compras WHERE business_id = ${businessId} AND origen = ${ORIGEN_LAZARILLO} AND ${deLaFactura(antes)}`);
@@ -409,6 +410,66 @@ async function editarFactura({ organizationId, businessId, usuario, rowId, body 
     });
     return { ok: true, comprobante, total: p.armado.total, rowId: p.armado.filas[0].rowId, correccionesPerdidas: perdidas, costos };
   });
+}
+
+// Editar una factura que vino de MaxiRest (#14, decidido 10/11/2026: «la versión de Lazarillo pasa a
+// mandar, sin duplicar»). Sus filas de MaxiRest (14, 25 y las «sin concepto») se borran, entra la
+// versión de Lazarillo y la clave original queda en gestion_maxirest_reemplazadas: los imports y el
+// sync de costos no la vuelven a traer aunque se le cambie el número, el proveedor o la fecha.
+// Los pagos de MaxiRest (informe 80) van por número + proveedor: con pagos, eso no se puede cambiar.
+async function editarDeMaxirest(tx, ids, ctx, usuario, fa, body) {
+  const { organizationId, businessId } = ctx;
+  const antes = { comprobante: fa.c.comprobante, codigo: fa.c.codigo };
+  const deMaxi = sql`business_id = ${businessId} AND origen IS DISTINCT FROM ${ORIGEN_LAZARILLO}`;
+  const filasAntes = await tx.many(sql`
+    SELECT "rowId", fecha::date::text AS fecha, "importeManual", "fechaManual", "observacManual", "conceptoCodigoManual"
+      FROM gestion_compras WHERE ${deMaxi} AND comprobante = ${antes.comprobante} AND codigo = ${antes.codigo}`);
+  if (!filasAntes.length) throw rechazo('No existe la factura', 404);
+  const fechasDetalle = (await tx.many(sql`
+    SELECT DISTINCT fecha::date::text AS fecha FROM gestion_detalle_compras
+     WHERE ${deMaxi} AND comprobante = ${antes.comprobante} AND "codPro" = ${antes.codigo} AND fecha IS NOT NULL`)).map((r) => r.fecha);
+  const fechasCompras = [...new Set(filasAntes.map((r) => r.fecha).filter(Boolean))];
+
+  const p = await prepararFactura(tx, ctx, body);
+  const comprobante = p.armado.filas[0].comprobante;
+  const cambiaClave = comprobante !== antes.comprobante || p.proveedorCodigo !== antes.codigo;
+  const pagos = await pagosDe(tx, businessId, antes.comprobante, antes.codigo, filasAntes.map((r) => r.rowId));
+  if (pagos.internos) throw rechazo('La factura tiene pagos aplicados a sus renglones: anulalos antes de editarla', 409);
+  if (cambiaClave && pagos.total) throw rechazo('La factura tiene pagos: no se puede cambiar el número ni el proveedor', 409);
+
+  await bloquearComprobante(tx, businessId, antes.comprobante, antes.codigo);
+  if (cambiaClave) await bloquearComprobante(tx, businessId, comprobante, p.proveedorCodigo);
+  // Fuera lo de MaxiRest (las correcciones a mano de esas filas se pierden: se avisa cuántas).
+  await tx.execute(sql`DELETE FROM gestion_detalle_compras WHERE ${deMaxi} AND comprobante = ${antes.comprobante} AND "codPro" = ${antes.codigo}`);
+  await tx.execute(sql`DELETE FROM gestion_compras WHERE ${deMaxi} AND comprobante = ${antes.comprobante} AND codigo = ${antes.codigo}`);
+  if (await yaExiste(tx, businessId, comprobante, p.proveedorCodigo, p.f.fecha)) throw rechazo('Ya hay otra factura con ese proveedor y número', 409);
+  await insertarArmado(tx, businessId, p);
+  ids.push(...p.armado.filas.map((x) => x.rowId));
+  await guardarCarga(tx, businessId, p, usuario);
+
+  const costosMaxi = await sacarMaxirestDeCostos(tx.cliente, businessId, {
+    comprobante: antes.comprobante, codigo: antes.codigo, fechas: [...new Set([...fechasCompras, ...fechasDetalle])],
+  });
+  const cpbNorm = normalizarComprobante(antes.comprobante);
+  const claves = [
+    ...(fechasCompras.length ? fechasCompras : [null]).map((fecha) => ['compras', cpbNorm, antes.codigo, fecha]),
+    ...(fechasDetalle.length ? fechasDetalle : [null]).map((fecha) => ['detalle', cpbNorm, antes.codigo, fecha]),
+    ...(costosMaxi.base && costosMaxi.proveedorId != null ? [['costos', costosMaxi.base, String(costosMaxi.proveedorId), null]] : []),
+  ];
+  await tx.execute(sql`
+    INSERT INTO gestion_maxirest_reemplazadas (business_id, tabla, comprobante, codigo, fecha, row_id, creado_por)
+    VALUES ${sql.join(claves.map(([tabla, cpb, cod, fecha]) => sql`(${businessId}, ${tabla}, ${cpb}, ${cod}, ${fecha}::date, ${p.armado.filas[0].rowId}, ${usuario == null ? null : String(usuario)})`))}
+    ON CONFLICT DO NOTHING`);
+  const costos = await pasarFacturaACostos(tx, ctx, p, null, { sacadosMaxirest: costosMaxi.insumos });
+
+  const perdidas = filasAntes.filter((c) => c.importeManual != null || c.fechaManual != null || c.observacManual != null || c.conceptoCodigoManual != null).length;
+  const lugar = p.lugares.find((l) => l.id === p.armado.filas[0].puntoDeVentaId)?.nombre ?? null;
+  await registrarActividad(tx, {
+    organizationId, businessId, tipo: 'factura', accion: 'editada', usuario, refId: p.armado.filas[0].rowId,
+    descripcion: `${descripcionFactura({ ...p, total: p.armado.total, lugar })}
+Era de MaxiRest: ahora manda la versión de Lazarillo`,
+  });
+  return { ok: true, comprobante, total: p.armado.total, rowId: p.armado.filas[0].rowId, correccionesPerdidas: perdidas, costos, eraDeMaxirest: true };
 }
 
 // DELETE: con pagos avisa primero; si se confirma, los del Panel vuelven a quedar a cuenta (los

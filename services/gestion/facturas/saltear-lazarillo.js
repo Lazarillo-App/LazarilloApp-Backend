@@ -39,20 +39,27 @@ async function comprobantesDeLazarillo(
 ) {
   const unicos = [...new Set(comprobantes.filter(Boolean).flatMap(variantes))];
   if (ctx?.businessId == null || unicos.length === 0) return new Set();
+  // Facturas de MaxiRest editadas en Lazarillo (#14): su clave original no se vuelve a importar,
+  // aunque la versión de Lazarillo tenga otro número, proveedor o fecha. En todo el negocio.
+  const reemplazadas = await db.many(sql`
+    SELECT comprobante, codigo, fecha::text AS fecha FROM gestion_maxirest_reemplazadas
+     WHERE business_id = ${ctx.businessId} AND tabla = ${tabla === "compras" ? "compras" : "detalle"}
+       AND comprobante = ANY(${unicos})`);
+  const claves = reemplazadas.map((f) => claveSalteo(f.comprobante ?? "", f.codigo, f.fecha));
   if (tabla === "compras") {
     const filas = await db.many(sql`
       SELECT comprobante, codigo, fecha FROM gestion_compras
        WHERE origen = 'lazarillo' AND business_id = ${ctx.businessId}
          AND branch_id IS NOT DISTINCT FROM ${ctx.branchId ?? null}::bigint
          AND comprobante = ANY(${unicos})`);
-    return new Set(filas.map((f) => claveSalteo(f.comprobante ?? "", f.codigo, iso(f.fecha))));
+    return new Set([...claves, ...filas.map((f) => claveSalteo(f.comprobante ?? "", f.codigo, iso(f.fecha)))]);
   }
   const filas = await db.many(sql`
     SELECT comprobante, "codPro", fecha FROM gestion_detalle_compras
      WHERE origen = 'lazarillo' AND business_id = ${ctx.businessId}
        AND branch_id IS NOT DISTINCT FROM ${ctx.branchId ?? null}::bigint
        AND comprobante = ANY(${unicos})`);
-  return new Set(filas.map((f) => claveSalteo(f.comprobante ?? "", f.codPro, iso(f.fecha))));
+  return new Set([...claves, ...filas.map((f) => claveSalteo(f.comprobante ?? "", f.codPro, iso(f.fecha)))]);
 }
 
 module.exports = { normalizarComprobante, esTicket, claveSalteo, comprobantesDeLazarillo };
