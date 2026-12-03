@@ -59,6 +59,7 @@ router.post('/historico', r(svc.cargarHistorico));
 router.post('/ordenes/:ordenId/:accion', r(svc.accionOrden));
 router.get('/registros', r(svc.listarRegistros));
 router.post('/registros', r(svc.crearRegistro));
+router.put('/registros/:registroId', r(svc.editarRegistro));
 router.delete('/registros/:registroId', r(svc.borrarRegistro));
 router.post('/foto', r(async (req) => {
   await _ctx.contextoDe(req);

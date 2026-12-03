@@ -799,17 +799,41 @@ async function crearRegistro(req) {
     [c.bizId, Number(b.equipo_id), tipo, valor, unidad, nota, fotoUrl, fotoPublicId, c.uid]);
   return listarRegistros(req);
 }
+// Corregir un registro (usuaria 03/12/2026: «las observaciones, el dueño y admin deben poder editarlas o
+// borrarlas»): la nota y el valor (temperatura, litros). Solo dueño y admin; queda en el historial del equipo.
+async function editarRegistro(req) {
+  const c = await contextoDe(req);
+  if (!c.gestor) fallar(403, 'forbidden', 'Solo el dueño o un administrador corrigen registros');
+  const b = req.body || {};
+  const { rows } = await pool.query(
+    `SELECT id, equipo_id, tipo, valor, nota, foto_url FROM mant_registros WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL`,
+    [Number(req.params.registroId), c.bizId]);
+  const r = rows[0];
+  if (!r) fallar(404, 'registro_no_encontrado');
+  const nota = b.nota === undefined ? r.nota : texto(b.nota, 500);
+  const valor = b.valor === undefined ? num(r.valor) : num(b.valor);
+  if ((r.tipo === 'temperatura' || r.tipo.startsWith('aceite_')) && valor == null) fallar(400, 'valor_requerido', r.tipo === 'temperatura' ? 'Poné la temperatura' : 'Poné los litros');
+  if (r.tipo === 'estado' && !nota && !r.foto_url) fallar(400, 'nota_requerida', 'Contá cómo está el equipo o borrá el registro');
+  await pool.query(`UPDATE mant_registros SET nota = $3, valor = $4 WHERE id = $1 AND business_id = $2`, [r.id, c.bizId, nota, valor]);
+  await registrarEvento({ bizId: c.bizId, equipoId: Number(r.equipo_id), uid: c.uid, tipo: 'registro_editado',
+    detalle: { registro: Number(r.id), tipo: r.tipo, antes: { nota: r.nota, valor: num(r.valor) }, despues: { nota, valor } } });
+  return listarRegistros(req);
+}
 async function borrarRegistro(req) {
   const c = await contextoDe(req);
-  const { rowCount } = await pool.query(
+  const { rows } = await pool.query(
     `UPDATE mant_registros SET deleted_at = NOW() WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL
-        AND ($3::boolean OR (user_id = $4 AND created_at > NOW() - INTERVAL '24 hours'))`, [Number(req.params.registroId), c.bizId, c.planifica, c.uid]);
-  if (!rowCount) fallar(403, 'forbidden', 'Solo lo borra quien lo cargó (en el día) o el jefe');
+        AND ($3::boolean OR (user_id = $4 AND created_at > NOW() - INTERVAL '24 hours'))
+      RETURNING id, equipo_id, tipo, valor, nota`, [Number(req.params.registroId), c.bizId, c.planifica, c.uid]);
+  if (!rows.length) fallar(403, 'forbidden', 'Solo lo borra quien lo cargó (en el día), el jefe, el dueño o un administrador');
+  const r = rows[0];
+  await registrarEvento({ bizId: c.bizId, equipoId: Number(r.equipo_id), uid: c.uid, tipo: 'registro_borrado',
+    detalle: { registro: Number(r.id), tipo: r.tipo, nota: r.nota, valor: num(r.valor) } });
   return listarRegistros(req);
 }
 
 module.exports = {
   contexto, listarEquipos, guardarEquipo, borrarEquipo, detalleEquipo, guardarPlan, borrarPlan,
-  listarOrdenes, reportarFalla, crearOrden, accionOrden, listarRegistros, crearRegistro, borrarRegistro, cargarHistorico,
+  listarOrdenes, reportarFalla, crearOrden, accionOrden, listarRegistros, crearRegistro, editarRegistro, borrarRegistro, cargarHistorico,
   _puros: { siguienteFecha, enSemanaDelMes, textoFrecuenciaPlan, ajustarDia, textoFrecuencia, cambiosEquipo, calcularResumenGasto, formatoEvento, formatoEquipo, formatoOrden },
 };
