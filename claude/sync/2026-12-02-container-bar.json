@@ -1,0 +1,6 @@
+[
+  { "clave": "2026-12-02-cierre-177", "tipo": "cambio", "id": 177, "estado": "hecha",
+    "nota": "Hecho 02/12 (Front e9c31ca): en Configuración › Aprobaciones, «Insumos a revisar» mostraba «Sin receta propia» sin salida cuando el insumo es comprado. Ahora dice «Abrir insumo» y lo abre en Compras (ficha, merma, costo) para corregirlo. Responderle al cliente en el pedido #4." },
+  { "clave": "2026-12-02-cierre-179", "tipo": "cambio", "id": 179, "estado": "hecha",
+    "nota": "Ya existe (costo manual, 19/11): en la receta, tocar el precio del insumo (el chip con $/unidad) → «$ Precio» para poner el costo nuevo, o «% Recargo» para un aumento; el recargo se aplica a ese insumo solo o a TODOS los de ese proveedor; queda «✎ Costo manual desde…» y se puede deshacer. Responderle al cliente en el pedido #3 con estos pasos." }
+]
