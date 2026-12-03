@@ -71,6 +71,7 @@ exports.getRecetasCostos = async (req, res, next) => {
          ri.insumo_id,
          i.nombre AS insumo_nombre,
          i.rubro  AS insumo_rubro,
+         i.precio_ref AS insumo_precio,
          COALESCE(i.es_elaborado, FALSE) AS es_elaborado,
          COALESCE(i.tiene_receta, FALSE) AS tiene_receta,
          (
@@ -113,6 +114,15 @@ exports.getRecetasCostos = async (req, res, next) => {
           alertas: [],
           alertaSemanas,
         };
+      }
+
+      // Receta que da $ 0: qué insumos no tienen precio (Diego 03/12/2026: el aviso de la tabla tiene
+      // que decir cuáles son y llevar a ellos). Solo para las recetas sin costo, así no pesa.
+      if (!(Number(r.costo_total) > 0) && r.insumo_id && !(Number(r.insumo_precio) > 0)) {
+        const lst = costos[artId].sinPrecio || (costos[artId].sinPrecio = []);
+        if (!lst.some((x) => x.insumoId === Number(r.insumo_id))) {
+          lst.push({ insumoId: Number(r.insumo_id), nombre: r.insumo_nombre || `Insumo #${r.insumo_id}` });
+        }
       }
 
       // Los insumos elaborados no se compran (tienen receta), no marcan alerta
