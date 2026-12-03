@@ -47,6 +47,7 @@ router.get('/equipos', r(svc.listarEquipos));
 router.post('/equipos', r(svc.guardarEquipo));
 router.get('/equipos/:equipoId', r(svc.detalleEquipo));
 router.put('/equipos/:equipoId', r(svc.guardarEquipo));
+router.put('/equipos/:equipoId/foto', r(svc.fotoEquipo));
 router.delete('/equipos/:equipoId', r(svc.borrarEquipo));
 router.post('/equipos/:equipoId/planes', r(svc.guardarPlan));
 router.put('/equipos/:equipoId/planes/:planId', r(svc.guardarPlan));
