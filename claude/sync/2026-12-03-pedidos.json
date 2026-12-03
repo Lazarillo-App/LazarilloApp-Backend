@@ -1,0 +1,43 @@
+[
+  {
+    "clave": "2026-12-03-cierre-174",
+    "tipo": "cambio",
+    "id": 174,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 5e25c21): en Conciliación una factura y su nota de crédito se anulan entre sí: la factura ya no queda como venta del día ni como deuda de cuenta corriente. Cada NC (también la de un cobro partido, que viene sin comprobante) se empareja con la factura del mismo importe, forma de cobro y cliente, de la misma fecha o anterior. Se ve al volver a traer el período desde MaxiRest. Si hay dos facturas iguales, anula la más cercana a la NC (el informe 22 no dice cuál anuló)."
+  },
+  {
+    "clave": "2026-12-03-cierre-176",
+    "tipo": "cambio",
+    "id": 176,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 02225cb): el cruce por cupón guardaba la diferencia pero no la mostraba. Ahora la etiqueta dice «⚠ por cupón · faltan $X» en rojo cuando el banco pagó menos que la venta (o «por cupón · +$X» si fue propina), esos cruces entran en el filtro «con faltante» y arriba de los paneles aparece el aviso «⚠ N cruces por cupón con faltante · $X» con «Ver cuáles». Cualquier faltante avisa, aunque sea chico."
+  },
+  {
+    "clave": "2026-12-03-cierre-181",
+    "tipo": "cambio",
+    "id": 181,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front c1556d5): en «Deudas nuevas · cta. cte.» del día, cada ticket impago tiene «✓ Saldar» (queda «saldada a mano», con «↺ deshacer»). Se guarda con el trabajo de conciliación del período y la cuenta corriente del cliente la toma como pagada. Para el caso de la seña cobrada antes de dar de alta al cliente."
+  },
+  {
+    "clave": "2026-12-03-cierre-178",
+    "tipo": "cambio",
+    "id": 178,
+    "estado": "hecha",
+    "nota": "03/12: no es un pedido (mensaje «Eso deberías decírmelo vos» desde Cronogramas del Negocio DEMO). Se cierra sin cambios."
+  },
+  {
+    "clave": "2026-12-03-cierre-173",
+    "tipo": "cambio",
+    "id": 173,
+    "estado": "hecha",
+    "nota": "03/12: mensaje de prueba («dfewff»). Se cierra sin cambios."
+  },
+  {
+    "clave": "2026-12-03-nota-180",
+    "tipo": "cambio",
+    "id": 180,
+    "nota": "03/12: es una idea de producto (newsletter diario para el administrador, tipo portada con las noticias del negocio), no un arreglo. Va de la mano de #169 (noticias por área por mail / WhatsApp) y de las Noticias del Inicio (#168). Queda para definir con Diego."
+  }
+]
