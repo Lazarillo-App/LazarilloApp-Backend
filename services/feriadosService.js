@@ -32,6 +32,24 @@ async function heredados(zona, desde, hasta, db = pool) {
   return rows.map((r) => ({ ...r, tipo: 'feriado', heredado: true }));
 }
 
+/**
+ * Vísperas (pre feriados) que salen solas del calendario (Diego 03/12/2026): el día anterior a cada
+ * feriado heredado es «Pre feriado», salvo que ese día también sea feriado (7 y 8/12 → solo el 6).
+ * `de` = el feriado que la genera (si el negocio abre ese feriado, la víspera no se muestra).
+ */
+function visperas(feriados) {
+  const fechas = new Set(feriados.map((f) => f.fecha));
+  const out = [];
+  for (const f of feriados) {
+    const d = new Date(`${f.fecha}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    const antes = d.toISOString().slice(0, 10);
+    if (fechas.has(antes)) continue;
+    out.push({ fecha: antes, nombre: 'Pre feriado', tipo: 'prefer', zona: f.zona, heredado: true, de: f.fecha, deNombre: f.nombre });
+  }
+  return out;
+}
+
 /** Zona de un negocio (null = solo nacional). */
 async function zonaDe(businessId, db = pool) {
   const { rows } = await db.query('SELECT zona_feriados FROM app_businesses WHERE id = $1', [businessId]);
@@ -129,6 +147,6 @@ async function borrar(id) {
 }
 
 module.exports = {
-  ZONAS, TIPOS, zonaValida, heredados, zonaDe, feriadosDe, refrescarNacionales, nacionalesDelAnio,
+  ZONAS, TIPOS, zonaValida, heredados, visperas, zonaDe, feriadosDe, refrescarNacionales, nacionalesDelAnio,
   listar, guardar, borrar,
 };

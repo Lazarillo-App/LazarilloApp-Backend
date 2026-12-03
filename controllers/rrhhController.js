@@ -347,6 +347,9 @@ async function leerConfig(bizId, branchId = null) {
     if (!turnosPorEspacio.has(t.espacioId)) turnosPorEspacio.set(t.espacioId, []);
     turnosPorEspacio.get(t.espacioId).push(t);
   }
+  // Calendario único (20/11/2026): feriados heredados de la zona del negocio (año pasado → próximo),
+  // más sus vísperas (Pre feriado) calculadas solas (03/12/2026).
+  const heredadosZona = await feriadosSvc.heredados(zona, `${anioHoy - 1}-01-01`, `${anioHoy + 1}-12-31`);
   return {
     branchId,
     // nómina compartida: de qué negocio vienen los empleados (null = propia)
@@ -371,10 +374,9 @@ async function leerConfig(bizId, branchId = null) {
     puestos: puestos.rows,
     fechas: fechas.rows,
     espacios: espacios.rows.map((e) => ({ ...e, turnos: turnosPorEspacio.get(e.id) || [] })),
-    // Calendario único (20/11/2026): feriados heredados de la zona del negocio (año pasado → próximo).
     zonaFeriados: zona,
     zonas: feriadosSvc.ZONAS.map(([k, n]) => ({ zona: k, nombre: n })),
-    feriados: await feriadosSvc.heredados(zona, `${anioHoy - 1}-01-01`, `${anioHoy + 1}-12-31`),
+    feriados: [...heredadosZona, ...feriadosSvc.visperas(heredadosZona)].sort((a, b) => a.fecha.localeCompare(b.fecha)),
   };
 }
 
