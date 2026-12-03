@@ -207,6 +207,18 @@ async function trasladar(businessId, desde, haciaBid, hacia, userId, items) {
   return { ok: true, movidos, devueltos, total };
 }
 
+/** «Deshacer el día» (usuaria 03/12/2026): los traslados de registros de esa fecha que salieron de este PDV
+ *  o llegaron a él vuelven a su PDV de origen (se borran). Devuelve cuántos y el total. */
+async function deshacerTrasladosDelDia(businessId, sucursal, fecha) {
+  if (!RE_FECHA.test(String(fecha || ''))) return { error: 'fecha_invalida' };
+  const { rows } = await pool.query(
+    `DELETE FROM conciliacion_traslados t
+      WHERE t.fecha = $3::date
+        AND ((t.business_id = $1 AND t.desde_suc = $2) OR (COALESCE(t.hacia_bid, t.business_id) = $1 AND t.hacia_suc = $2))
+      RETURNING t.importe`, [businessId, sucursal, fecha]);
+  return { ok: true, devueltos: rows.length, total: rows.reduce((a, r) => a + (Number(r.importe) || 0), 0) };
+}
+
 /** Nombre de una sucursal para los avisos (0 = la principal). */
 async function nombreSucursal(businessId, sucursal) {
   if (!sucursal) {
@@ -218,7 +230,7 @@ async function nombreSucursal(businessId, sucursal) {
 }
 
 module.exports = {
-  TIPOS_TRASLADO, trasladosDe, validarTraslado, trasladar, nombreSucursal, destinosOrg,
+  TIPOS_TRASLADO, trasladosDe, validarTraslado, trasladar, deshacerTrasladosDelDia, nombreSucursal, destinosOrg,
   TIPOS, validarFuente, validarPeriodo, validarSucursal,
   cargar, guardarFuente, borrarFuente, leerEstado, guardarEstado, guardarPagadores,
 };
