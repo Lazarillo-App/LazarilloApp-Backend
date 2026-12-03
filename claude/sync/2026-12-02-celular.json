@@ -1,0 +1,8 @@
+[
+  { "clave": "2026-12-02-cierre-160", "tipo": "cambio", "id": 160, "estado": "hecha",
+    "nota": "Hecho 02/12 (Front 0c983e9): a 390 px cada factura es una tarjeta (tilde, comprobante completo y estado arriba; fecha, local e importe abajo), nada se pisa ni se sale; Mes/Año/Histórico y flechas de 40 px; «N. crédito» entra en la columna también en la compu. El modal ya iba a pantalla completa y la barra de pago ya se apilaba (#518). Probado con datos de prueba a 390 px y a 1366 px." },
+  { "clave": "2026-12-02-cierre-143", "tipo": "cambio", "id": 143, "estado": "hecha",
+    "nota": "Hecho 02/12 (Front bcf3e55): en pantalla angosta «Últimas cargas» va debajo del formulario (antes tenía 320 px de mínimo al costado y se montaba encima), los campos en una columna y el pago (medio, fecha, paga, ID) en dos. En la compu queda igual. Probado a 390 y 1366 px." },
+  { "clave": "2026-12-02-cierre-122", "tipo": "cambio", "id": 122, "estado": "hecha",
+    "nota": "Hecho 02/12 (Front, piezasConciliacion): ya iba a pantalla completa con las listas una abajo de la otra (19/11); faltaba: Facturado/Cobrado/Saldo ahora en una tarjeta de renglones (en tres columnas no entraban), períodos en tira deslizable de 40 px y el comprobante entero (en celu sin la hora). En la compu queda igual. Probado a 390 y 1280 px." }
+]
