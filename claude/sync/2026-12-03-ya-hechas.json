@@ -1,0 +1,16 @@
+[
+  {
+    "clave": "2026-12-03-cierre-3",
+    "tipo": "cambio",
+    "id": 3,
+    "estado": "hecha",
+    "nota": "Ya estaba hecho desde el 17/11 (Front c6df72e): en el Panel se elige el mes cerrado que muestran las tarjetas. Revisado 03/12."
+  },
+  {
+    "clave": "2026-12-03-cierre-5",
+    "tipo": "cambio",
+    "id": 5,
+    "estado": "hecha",
+    "nota": "Ya estaba hecho desde el 17/11 (Front c6df72e): en el selector de meses un clic elige un mes y Ctrl suma. Revisado 03/12."
+  }
+]
