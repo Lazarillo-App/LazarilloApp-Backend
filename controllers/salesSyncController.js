@@ -443,6 +443,35 @@ exports.listDailyItems = async (req, res, next) => {
       pool.query(sqlTotals, paramsTotals).then(r => r.rows[0]),
     ]);
 
+    // por=mes: también las salidas de stock sin venta del mes (comida de personal, BigBox…, #109), para
+    // el food cost teórico con las unidades «Todo» (#113). Van en stock_qty; un artículo que solo tuvo
+    // salidas aparece con qty y amount en 0. Los pases entre puntos de venta no cuentan.
+    if (porMes) {
+      const sp = [salesBizId, from, to];
+      let f = '';
+      if (articleId) { sp.push(Number(articleId)); f += ` AND ss.article_id = $${sp.length}`; }
+      else if (subBizArticleIds) { sp.push(subBizArticleIds); f += ` AND ss.article_id = ANY($${sp.length})`; }
+      const gIds = groupIds ? String(groupIds).split(',').map(Number).filter(Number.isFinite) : [];
+      if (gIds.length) { sp.push(gIds); f += ` AND ss.article_id IN (SELECT DISTINCT article_id FROM article_groups WHERE group_id = ANY($${sp.length}))`; }
+      if (rawBranchId === 'main' || rawBranchId === 'none') f += ' AND ss.branch_id IS NULL';
+      else if (rawBranchId && rawBranchId !== 'all' && rawBranchId !== 'null' && Number(rawBranchId) > 0) { sp.push(Number(rawBranchId)); f += ` AND ss.branch_id = $${sp.length}`; }
+      const stock = await pool.query(
+        `SELECT to_char(ss.day, 'YYYY-MM') AS mes, ss.article_id, SUM(ss.qty)::numeric AS stock_qty
+           FROM stock_salidas ss
+          WHERE ss.business_id = $1 AND ss.day BETWEEN $2::date AND $3::date AND NOT ss.transferencia ${f}
+          GROUP BY 1, 2 HAVING SUM(ss.qty) > 0`, sp)
+        .then((r) => r.rows).catch(() => []);
+      if (stock.length) {
+        const mesDe = (d) => (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : String(d).slice(0, 7));
+        const porClave = new Map(rows.map((r) => [`${mesDe(r.day)}|${r.article_id}`, r]));
+        for (const s of stock) {
+          const r = porClave.get(`${s.mes}|${s.article_id}`);
+          if (r) r.stock_qty = s.stock_qty;
+          else rows.push({ day: `${s.mes}-01`, article_id: s.article_id, title: null, qty: 0, amount: 0, stock_qty: s.stock_qty });
+        }
+      }
+    }
+
     res.json({
       ok: true,
       business_id: String(biz.id),
