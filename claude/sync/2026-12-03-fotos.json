@@ -1,0 +1,9 @@
+[
+  {
+    "clave": "2026-12-03-cierre-171",
+    "tipo": "cambio",
+    "id": 171,
+    "estado": "hecha",
+    "nota": "Hecho 03/12: corrido el script en producción. Había 295 recetas con 300 fotos en base64 (86,5 MB en la base: Bar 204, Ramos 90, Palermo 4, FC 1, otro 1). Prueba con 10 y después el resto: 300 fotos subidas a Cloudinary, 0 fallidas. Las fotos nuevas ya se guardan como link desde el modal de receta (Front 6d34e94)."
+  }
+]
