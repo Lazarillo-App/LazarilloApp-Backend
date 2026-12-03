@@ -1,0 +1,18 @@
+[
+  {
+    "clave": "2026-12-03-nomina-01",
+    "tipo": "manual_seccion",
+    "capitulo": "nomina",
+    "seccion": "dar-de-baja",
+    "buscar": "A alguien dado de baja lo volvés a activar tocando su estado (**Reactivar**).",
+    "reemplazar": "A alguien dado de baja lo volvés a activar tocando su estado (**Reactivar**).\n\nEn el celular es más rápido: **deslizá la tarjeta a la izquierda** y queda dado de baja con la fecha de hoy; **a la derecha** lo marcás **No aplica** a cronogramas. En los dos casos tenés unos segundos para tocar **Deshacer**."
+  },
+  {
+    "clave": "2026-12-03-nomina-02",
+    "tipo": "manual_seccion",
+    "capitulo": "nomina",
+    "seccion": "las-columnas",
+    "buscar": "Con el buscador de arriba encontrás",
+    "reemplazar": "Arriba de todo van los que estuvieron en los últimos cronogramas.\n\nCon el buscador de arriba encontrás"
+  }
+]
