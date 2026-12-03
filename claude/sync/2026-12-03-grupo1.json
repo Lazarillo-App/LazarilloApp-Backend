@@ -1,0 +1,49 @@
+[
+  {
+    "clave": "2026-12-03-cierre-4",
+    "tipo": "cambio",
+    "id": 4,
+    "estado": "hecha",
+    "nota": "Ya estaba: el Panel tiene «Pantalla completa» (botón al lado del zoom, sale con Esc) desde el 14/11 y el zoom A− / A+ (#110) agranda la tabla de Gastos por rubro. Revisado 03/12."
+  },
+  {
+    "clave": "2026-12-03-cierre-6",
+    "tipo": "cambio",
+    "id": 6,
+    "estado": "hecha",
+    "nota": "Resuelto con el header del 10/11 (Diego): en el Panel «Conceptos de caja · Insumos | Proveedores»; Proveedores abre la cuenta corriente sin proveedor elegido. Artículos y Menú se sacaron a propósito. «Insumos» lleva a la pantalla de Insumos (para crear uno: + Agregar › Un insumo) en vez de abrir el alta directo; si se quiere así, reabrir."
+  },
+  {
+    "clave": "2026-12-03-nota-12",
+    "tipo": "cambio",
+    "id": 12,
+    "nota": "03/12 (Claude): falta definirla antes de hacerla. ¿Cómo se marca un gasto como anual (al cargar la factura, por concepto, por proveedor)? ¿Se reparte en los 12 meses siguientes o en el año calendario? ¿Qué pasa si cruza de año? Hoy ya existe «período» por factura (vista Económica): una opción es «Repartir en N meses» al cargar. Cambia el Resultado: para charlar con Diego."
+  },
+  {
+    "clave": "2026-12-03-nota-26",
+    "tipo": "cambio",
+    "id": 26,
+    "nota": "03/12 (Claude): en buena parte cubierto el 17/11: el editor de plazas filtra por agrupación, agrupa por rubro/subrubro y deja ocultar rubros para Tableros (se recuerda por negocio). Para listar «solo los del sector» falta definir qué une un artículo con un sector: hoy no hay relación artículo ↔ sector. ¿Por agrupación, por rubro, o por los artículos que ya están en otras plazas del sector?"
+  },
+  {
+    "clave": "2026-12-03-cierre-25",
+    "tipo": "cambio",
+    "id": 25,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 2350ef8): si una plaza no entra ni achicada al 55 %, la pantalla de TV ya no la corta: la muestra por páginas (por filas de tarjetas) que rotan solas cada 12 s, con «1/2» arriba. Probado en Chrome a 1920×1080 con 60 (entra) y 160 productos (3 páginas). Lo de Sora: la pantalla no usa fuentes web a propósito (14/11, la Samsung se quedaba sin memoria). Falta verlo en una TV real."
+  },
+  {
+    "clave": "2026-12-03-cierre-136",
+    "tipo": "cambio",
+    "id": 136,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front d4d418b): el mes en curso ya se proyectaba (#447, barra punteada con «≈» y el valor estimado). Ahora el gráfico tiene leyenda: qué quiere decir cada color (verde / naranja / rojo comparado con los meses del gráfico; en compras y food cost menos es mejor, en ventas más) y que el % (o los pts) de arriba es contra el mes anterior."
+  },
+  {
+    "clave": "2026-12-03-nota-171",
+    "tipo": "cambio",
+    "id": 171,
+    "estado": "en_curso",
+    "nota": "03/12 (Front 6d34e94, Back e953e3a): la foto de la receta ya se sube a Cloudinary al confirmarla (si no se puede, queda como antes, con aviso); se achica antes de subir también en la carta y en el alta. Falta pasar las que ya están en la base: en Render Shell `node db/scripts/fotos-recetas-a-cloudinary.js` (solo cuenta) y después `--aplicar --limite=10` para probar y `--aplicar` para todas."
+  }
+]
