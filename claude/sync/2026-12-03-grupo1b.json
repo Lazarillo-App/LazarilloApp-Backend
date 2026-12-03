@@ -1,0 +1,27 @@
+[
+  {
+    "clave": "2026-12-03-cierre-20",
+    "tipo": "cambio",
+    "id": 20,
+    "estado": "hecha",
+    "nota": "Hecho 03/12 (Front 7b478b7): en el pago a proveedor, «+ Otra forma de pago» suma un pago con su propio medio, importe, fecha, PDV e ID sin adjuntar comprobante (ej. parte en efectivo y parte por Galicia); propone lo que falta para saldar lo tildado y cada forma se guarda como un pago aparte. Pagar desde el celular ya estaba (#530, 24/11: tildar en la cta cte y pagar). Las cuotas, desde el 27/11."
+  },
+  {
+    "clave": "2026-12-03-nota-92",
+    "tipo": "cambio",
+    "id": 92,
+    "nota": "03/12 (Claude): el panel ya existe: Impagas › Excluidas › «Pago automático» lista esas facturas por proveedor con el total, y desde cada factura se abre la cta cte del proveedor donde se le carga el pago (las de pago automático son pagables). Lo que falta: Mercado Libre que se pague solo con los datos de Mercado Pago, y PedidosYa / Rappi con sus liquidaciones (#88). Recién con eso se saca la excepción de pago automático en fuente-compras.js. Para definir con Diego."
+  },
+  {
+    "clave": "2026-12-03-nota-127",
+    "tipo": "cambio",
+    "id": 127,
+    "nota": "03/12 (Claude): el control «Control del pase a producción» que menciona la tarea NO está en los repos (solo existe .github/workflows/sitio-pruebas.yml en el front). Para la tarjeta hace falta: 1) armar ese workflow (comparar testing vs main en cada push a main y abrir un issue si falta algo), 2) un token de GitHub de solo lectura en Render para leer los issues, 3) una API key de Render para el estado del deploy. Lo de claude/sync ya se sabe desde el back."
+  },
+  {
+    "clave": "2026-12-03-nota-42",
+    "tipo": "cambio",
+    "id": 42,
+    "nota": "03/12 (Claude): sin detalle y en el código no aparece ningún «concepto 487». ¿Qué es el 487 en MaxiRest (concepto de caja o rubro) y qué pasa hoy con él? ¿De qué negocio son los insumos sin código que hay que vincular por nombre?"
+  }
+]
