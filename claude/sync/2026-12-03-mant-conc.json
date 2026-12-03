@@ -1,0 +1,29 @@
+[
+  {
+    "clave": "2026-12-03-tarea-deshacer-dia",
+    "tipo": "tarea",
+    "titulo": "Conciliación: «↺ Deshacer el día»",
+    "modulo": "conciliacion",
+    "estado": "hecha",
+    "detalle": "Pedido de la usuaria 03/12: un botón para sacar todos los cambios hechos a mano en Conciliación sobre un día de movimientos.",
+    "nota": "Hecho 03/12 (Front d56d93e, Back f04b49e): en la barra del día, «↺ Deshacer el día» devuelve a como estaba todo lo hecho a mano con los registros de ese día. Incluye conciliaciones a mano y sus pares, sugerencias aprobadas, desarmados, efectivo reclasificado, cobranzas, formas de pago corregidas, deudas saldadas a mano, propinas y faltantes. Lo mandado a otro PDV ese día vuelve a su origen (POST /traslados/deshacer-dia). Lo automático se recalcula solo; las notas no se borran."
+  },
+  {
+    "clave": "2026-12-03-tarea-mant-editar-registros",
+    "tipo": "tarea",
+    "titulo": "Máquinas: el dueño y el admin corrigen o borran las observaciones",
+    "modulo": "mantenimiento",
+    "estado": "hecha",
+    "detalle": "Pedido de la usuaria 03/12: en máquinas, el dueño y el admin tienen que poder editar o borrar las observaciones.",
+    "nota": "Hecho 03/12 (Front 3eeee2e, Back 85ddcf7): en Registros y en el historial de cada equipo, el dueño y el admin tienen ✎ (corregir la observación y el valor) y ✕ (borrar). Los demás roles no ven esos botones. Cada corrección o borrado queda anotado en el historial del equipo (PUT /registros/:id)."
+  },
+  {
+    "clave": "2026-12-03-tarea-mant-fotos",
+    "tipo": "tarea",
+    "titulo": "Máquinas: foto del equipo y fotos de fallas, averías y mantenimientos en el historial",
+    "modulo": "mantenimiento",
+    "estado": "hecha",
+    "detalle": "Pedido de la usuaria 03/12: poder subirle una imagen a la máquina, subir una foto en cada reporte de falla, avería o mantenimiento, y que todo quede guardado y se vea al abrir el historial.",
+    "nota": "Hecho 03/12 (Front d024f2b, Back efdb5cf, migración 187). La foto del equipo se ve arriba de su ficha y en su tarjeta, y se puede poner, cambiar o sacar. Al cerrar una orden se puede adjuntar una foto o un certificado (también PDF), aparte de la foto de la falla, así que quedan las dos. La foto de la falla se ve al abrir la orden. El historial muestra las dos fotos de cada orden y los cambios de foto del equipo. El error al subir fotos era del sitio de testing, que no tiene las claves de Cloudinary: hay que copiar las variables CLOUDINARY_* del back de producción al de testing en Render."
+  }
+]

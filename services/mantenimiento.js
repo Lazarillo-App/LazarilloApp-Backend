@@ -314,7 +314,7 @@ function formatoEquipo(r, c) {
     responsable: r.responsable, fecha_compra: isoDe(r.fecha_compra), fecha_instalacion: isoDe(r.fecha_instalacion),
     estado: r.estado, fecha_baja: isoDe(r.fecha_baja), notas: r.notas,
     abiertas: r.abiertas ?? 0, fallas: r.fallas ?? 0, proxima: isoDe(r.proxima), ultima: r.ultima || null, planes: r.planes ?? 0,
-    ultima_limpieza: r.ultima_limpieza || null,
+    ultima_limpieza: r.ultima_limpieza || null, foto_url: r.foto_url || null,
   };
   if (c.gestor) out.precio = num(r.precio);
   return out;
@@ -382,6 +382,20 @@ async function guardarEquipo(req) {
     avisarAbm(req, { businessId: c.bizId, type: 'mant_equipo', title: `Equipo nuevo: ${nombre}`, metadata: { equipo_id: equipoId, rubro } });
   }
   return detalleEquipo({ ...req, params: { ...req.params, equipoId } });
+}
+
+// Foto del equipo (usuaria 03/12/2026): se pone o se cambia desde su ficha; null la saca. Queda en el historial.
+async function fotoEquipo(req) {
+  const c = await contextoDe(req); exigir(c.planifica);
+  const id = Number(req.params.equipoId);
+  const b = req.body || {};
+  const url = b.foto_url ? urlCloudinary(b.foto_url) : null;
+  const { rows } = await pool.query(
+    `UPDATE mant_equipos SET foto_url = $3, foto_public_id = $4, updated_at = NOW()
+      WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL RETURNING id`, [id, c.bizId, url, url ? texto(b.foto_public_id, 240) : null]);
+  if (!rows.length) fallar(404, 'equipo_no_encontrado');
+  await registrarEvento({ bizId: c.bizId, equipoId: id, uid: c.uid, tipo: 'equipo_foto', detalle: { url } });
+  return detalleEquipo(req);
 }
 
 async function borrarEquipo(req) {
@@ -539,7 +553,7 @@ function formatoOrden(o, c) {
     responsable: o.responsable || (o.puesto ? `Puesto: ${o.puesto}` : null),
     reporto: o.reporto, hizo: o.hizo, hecha_at: o.hecha_at, nota: o.nota, nota_obligatoria: !!o.nota_obligatoria,
     frecuencia: o.plan_id ? textoFrecuencia(o.cada_n, o.plan_unidad) : null,
-    proveedor: o.proveedor, foto_url: o.foto_url || null, created_at: o.created_at || null,
+    proveedor: o.proveedor, foto_url: o.foto_url || null, foto_hecha_url: o.foto_hecha_url || null, created_at: o.created_at || null,
     puede_hacer: c.planifica || Number(o.responsable_user_id) === c.uid
       || (o.responsable_puesto_id ? Number(o.responsable_puesto_id) === Number(c.puesto) : !o.responsable_user_id),
   };
@@ -684,10 +698,13 @@ async function accionOrden(req) {
     if (o.estado !== 'pendiente') fallar(409, 'estado_invalido');
     const nota = texto(b.nota, 1000);
     if (o.nota_obligatoria && !nota) fallar(400, 'nota_requerida', 'Este mantenimiento pide una nota');
+    // Foto o certificado al cerrarla (03/12/2026): aparte de la de la falla (foto_url), así quedan las dos.
+    const fotoHecha = b.foto_url ? urlCloudinary(b.foto_url) : null;
     await pool.query(
       `UPDATE mant_ordenes SET estado = 'hecha', hecha_por = $2, hecha_at = NOW(), nota = $3,
-         costo = CASE WHEN $4::boolean THEN $5 ELSE costo END, proveedor = COALESCE($6, proveedor), updated_at = NOW() WHERE id = $1`,
-      [id, c.uid, nota, c.gestor, num(b.costo), texto(b.proveedor, 80)]);
+         costo = CASE WHEN $4::boolean THEN $5 ELSE costo END, proveedor = COALESCE($6, proveedor),
+         foto_hecha_url = COALESCE($7, foto_hecha_url), foto_hecha_public_id = COALESCE($8, foto_hecha_public_id), updated_at = NOW() WHERE id = $1`,
+      [id, c.uid, nota, c.gestor, num(b.costo), texto(b.proveedor, 80), fotoHecha, fotoHecha ? texto(b.foto_public_id, 240) : null]);
     if (o.plan_id) {
       const { rows: p } = await pool.query(`SELECT * FROM mant_planes WHERE id = $1`, [o.plan_id]);
       if (p[0]) {
@@ -834,6 +851,6 @@ async function borrarRegistro(req) {
 
 module.exports = {
   contexto, listarEquipos, guardarEquipo, borrarEquipo, detalleEquipo, guardarPlan, borrarPlan,
-  listarOrdenes, reportarFalla, crearOrden, accionOrden, listarRegistros, crearRegistro, editarRegistro, borrarRegistro, cargarHistorico,
+  listarOrdenes, reportarFalla, crearOrden, accionOrden, listarRegistros, crearRegistro, editarRegistro, borrarRegistro, fotoEquipo, cargarHistorico,
   _puros: { siguienteFecha, enSemanaDelMes, textoFrecuenciaPlan, ajustarDia, textoFrecuencia, cambiosEquipo, calcularResumenGasto, formatoEvento, formatoEquipo, formatoOrden },
 };
