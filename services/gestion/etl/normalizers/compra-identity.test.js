@@ -297,6 +297,30 @@ describe("esReconciliacionSegura", () => {
     const b = { ...base, comprobante: null, observac: "Obs", localId: 1 };
     expect(esReconciliacionSegura(a, b)).toEqual({ segura: false, motivo: "ambas_sin_comprobante" });
   });
+
+  it("ambos sin comprobante pero con el MISMO Tic y OBSERVAC con prefijo: segura (observación corregida en MaxiRest, Afip Iva 04/12/2026)", () => {
+    const a = { ...base, comprobante: null, tic: "Z110828102025", observac: "periodo-julio", localId: 1 };
+    const b = { ...base, comprobante: null, tic: "Z110828102025", observac: "periodo-julio plan v466218", localId: 1 };
+    expect(esReconciliacionSegura(a, b)).toEqual({ segura: true });
+  });
+
+  it("mismo Tic pero OBSERVAC sin relación: insegura", () => {
+    const a = { ...base, comprobante: null, tic: "Z110828102025", observac: "sergio", localId: 1 };
+    const b = { ...base, comprobante: null, tic: "Z110828102025", observac: "ricardo", localId: 1 };
+    expect(esReconciliacionSegura(a, b)).toEqual({ segura: false, motivo: "ambas_sin_comprobante" });
+  });
+
+  it("Tic distinto: insegura", () => {
+    const a = { ...base, comprobante: null, tic: "Z110828102025", observac: "periodo-julio", localId: 1 };
+    const b = { ...base, comprobante: null, tic: "Z110928102025", observac: "periodo-julio plan", localId: 1 };
+    expect(esReconciliacionSegura(a, b)).toEqual({ segura: false, motivo: "ambas_sin_comprobante" });
+  });
+
+  it("mismo Tic en otro local: insegura", () => {
+    const a = { ...base, comprobante: null, tic: "Z110828102025", observac: "periodo-julio", localId: 1 };
+    const b = { ...base, comprobante: null, tic: "Z110828102025", observac: "periodo-julio plan", localId: 2 };
+    expect(esReconciliacionSegura(a, b)).toEqual({ segura: false, motivo: "localId_distinto" });
+  });
 });
 
 describe("pickReconciliationCandidate", () => {

@@ -195,7 +195,13 @@ function esReconciliacionSegura(
       return { segura: false, motivo: "sin_relacion_de_prefijo" };
     }
   } else if (a.comprobante == null && b.comprobante == null) {
-    return { segura: false, motivo: "ambas_sin_comprobante" };
+    // Tic (usuaria 04/12/2026, Afip Iva): MaxiRest repite números de Tic, por eso no son comprobante
+    // confiable; pero si los DOS renglones traen el MISMO Tic exacto (además del ancla: concepto, fecha,
+    // proveedor e importe) y una observación es la continuación de la otra, es la misma compra con la
+    // observación corregida en MaxiRest. Antes quedaba duplicada y contaba dos veces.
+    if (!(a.tic && b.tic && a.tic === b.tic && tienenRelacionDePrefijo(a.observac, b.observac))) {
+      return { segura: false, motivo: "ambas_sin_comprobante" };
+    }
   }
   if (a.localId != null && b.localId != null && a.localId !== b.localId) {
     return { segura: false, motivo: "localId_distinto" };

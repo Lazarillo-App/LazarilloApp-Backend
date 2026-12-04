@@ -321,8 +321,10 @@ async function normalizeCompras(
         // equivocado.
         const identidadCandidato = elegido ? compraIdentityFromDbRecord(elegido) : null;
         const esSegura = elegido != null && identidadCandidato != null && esReconciliacionSegura(
-          { comprobante: identidad.comprobante, observac: identidad.observacNormalizado, localId },
-          { comprobante: identidadCandidato.comprobante, observac: identidadCandidato.observacNormalizado, localId: claveSucursal(elegido.branch_id) }
+          { comprobante: identidad.comprobante, observac: identidad.observacNormalizado, localId,
+            tic: identidad.comprobante == null ? parseComprobanteFromDetalle(identidad.detalle) : null },
+          { comprobante: identidadCandidato.comprobante, observac: identidadCandidato.observacNormalizado, localId: claveSucursal(elegido.branch_id),
+            tic: identidadCandidato.comprobante == null ? parseComprobanteFromDetalle(identidadCandidato.detalle) : null }
         ).segura;
 
         if (elegido && esSegura) {
