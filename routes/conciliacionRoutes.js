@@ -84,7 +84,7 @@ router.post('/traslados/deshacer-dia', manejar(async (req) => {
     const ns = require('../services/notificationService');
     ns.avisarAbm(req, { businessId: bid(req), type: 'conciliacion_traslado',
       title: `Conciliación: se deshizo el ${String(req.body.fecha).split('-').reverse().join('/')}`,
-      message: `${r.devueltos} registro${r.devueltos === 1 ? '' : 's'} mandado${r.devueltos === 1 ? '' : 's'} a otro PDV volvi${r.devueltos === 1 ? 'ó' : 'eron'} a su origen.`,
+      message: `${r.devueltos} registro${r.devueltos === 1 ? '' : 's'} mandado${r.devueltos === 1 ? '' : 's'} a otro PDV o negocio volvi${r.devueltos === 1 ? 'ó' : 'eron'} a su origen.`,
       metadata: { link: '/conciliacion', desde: req.sucursal } });
   }
   return { ...r, traslados: await svc.trasladosDe(bid(req), req.sucursal) };
