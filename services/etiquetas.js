@@ -30,9 +30,10 @@ async function guardarConfig(req) {
   const c = await contextoDe(req); exigir(c.planifica);
   const b = req.body || {};
   const formato = FORMATOS.includes(b.formato) ? b.formato : 'a4';
-  // Largo del rollo continuo de 62 mm o medidas a medida.
-  const ancho = formato === 'medida' ? mm(b.ancho_mm, 15, 210) : null;
-  const alto = formato === 'medida' || formato === 'brother62' ? mm(b.alto_mm, 15, 297) : null;
+  // Medidas: obligatorias «a medida»; en el resto, opcionales para ajustar la del rollo o la hoja (usuaria
+  // 04/12/2026: «cuando elijo Brother no me deja editar»). Vacías = las de fábrica del formato.
+  const ancho = b.ancho_mm != null && b.ancho_mm !== '' ? mm(b.ancho_mm, 15, 210) : null;
+  const alto = b.alto_mm != null && b.alto_mm !== '' ? mm(b.alto_mm, 15, 297) : null;
   if (formato === 'medida' && (!ancho || !alto)) fallar(400, 'medidas_invalidas', 'Cargá ancho y alto en milímetros (entre 15 y 297)');
   await pool.query(
     `INSERT INTO etiquetas_config (business_id, branch_id, formato, ancho_mm, alto_mm, con_logo, updated_by, updated_at)
