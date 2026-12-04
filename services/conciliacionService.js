@@ -213,7 +213,8 @@ async function deshacerTrasladosDelDia(businessId, sucursal, fecha) {
   if (!RE_FECHA.test(String(fecha || ''))) return { error: 'fecha_invalida' };
   const { rows } = await pool.query(
     `DELETE FROM conciliacion_traslados t
-      WHERE t.fecha = $3::date
+      WHERE (t.fecha = $3::date OR (t.fecha IS NULL AND LEFT(t.fila->>'fecha', 10) = $3::text))
+        -- lo que salió de acá (a otro PDV o a otro NEGOCIO de la organización) y lo que llegó acá
         AND ((t.business_id = $1 AND t.desde_suc = $2) OR (COALESCE(t.hacia_bid, t.business_id) = $1 AND t.hacia_suc = $2))
       RETURNING t.importe`, [businessId, sucursal, fecha]);
   return { ok: true, devueltos: rows.length, total: rows.reduce((a, r) => a + (Number(r.importe) || 0), 0) };
