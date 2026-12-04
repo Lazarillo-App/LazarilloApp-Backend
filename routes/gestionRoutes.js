@@ -241,6 +241,21 @@ router.get('/pagos-proveedor/comprobante/:id', async (req, res, next) => {
     res.send(f.datos);
   } catch (e) { next(e); }
 });
+// Archivo de la factura (usuaria 04/12/2026): foto o PDF de una factura de proveedor, aunque ya esté paga.
+const facturaAdjunto = require('../services/gestion/pagos-proveedor/factura-adjunto');
+router.get('/facturas-adjuntos', responder((req) => facturaAdjunto.listar({ ...req.gestion, codPro: req.query.codPro })));
+router.post('/facturas-adjuntos', responder((req) => facturaAdjunto.subir({ ...req.gestion, usuario: usuarioDe(req), body: req.body })));
+router.delete('/facturas-adjuntos/:id', responder((req) => facturaAdjunto.borrar({ ...req.gestion, id: idDe(req) })));
+router.get('/facturas-adjuntos/:id', async (req, res, next) => {
+  try {
+    const f = await facturaAdjunto.archivo({ organizationId: req.gestion.organizationId, id: idDe(req) });
+    if (!f) return res.status(404).json({ error: 'No existe' });
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(f.nombre)}"`);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.send(f.datos);
+  } catch (e) { next(e); }
+});
 router.post('/pagos-proveedor', responder((req) => pagos.registrarPago({ ...req.gestion, usuario: usuarioDe(req), body: req.body })));
 router.patch('/pagos-proveedor/:id', responder((req) => pagos.editarPago({ ...req.gestion, usuario: usuarioDe(req), id: idDe(req), body: req.body })));
 router.delete('/pagos-proveedor/:id', responder((req) => pagos.anularPago({ ...req.gestion, usuario: usuarioDe(req), id: idDe(req) })));

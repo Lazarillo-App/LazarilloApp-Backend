@@ -365,7 +365,9 @@ function impagasSql({ organizationId, businessId, sucursal, desde }) {
     pg AS (
       SELECT comprobante, "codPro", SUM(importe) AS pagado, MAX(total) AS total80,
         JSON_AGG(JSON_BUILD_OBJECT(
-          'fecha', TO_CHAR(COALESCE("fechaPagoManual", "fechaPago"), 'YYYY-MM-DD'), 'importe', importe::float8, 'medio', medio, 'orden', orden
+          'fecha', TO_CHAR(COALESCE("fechaPagoManual", "fechaPago"), 'YYYY-MM-DD'), 'importe', importe::float8, 'medio', medio, 'orden', orden,
+          -- para corregir la fecha desde la cuenta corriente (usuaria 04/12/2026: pagos viejos cargados tarde)
+          'rowId', "rowId", 'negocio', business_id, 'manual', "fechaPagoManual" IS NOT NULL, 'original', TO_CHAR("fechaPago", 'YYYY-MM-DD')
         ) ORDER BY COALESCE("fechaPagoManual", "fechaPago"), secuencia) AS pagos
       FROM gestion_pagos g
       WHERE ${enLugar('g', businessId, sucursal)}
@@ -1170,7 +1172,9 @@ function facturasCtaCteSql({ organizationId, businessId, codPro, codigos = [codP
         SUM(importe) AS pagado,
         MAX(total)   AS total80,
         JSON_AGG(JSON_BUILD_OBJECT(
-          'fecha', TO_CHAR(COALESCE("fechaPagoManual", "fechaPago"), 'YYYY-MM-DD'), 'importe', importe::float8, 'medio', medio, 'orden', orden
+          'fecha', TO_CHAR(COALESCE("fechaPagoManual", "fechaPago"), 'YYYY-MM-DD'), 'importe', importe::float8, 'medio', medio, 'orden', orden,
+          -- para corregir la fecha desde la cuenta corriente (usuaria 04/12/2026: pagos viejos cargados tarde)
+          'rowId', "rowId", 'negocio', business_id, 'manual', "fechaPagoManual" IS NOT NULL, 'original', TO_CHAR("fechaPago", 'YYYY-MM-DD')
         ) ORDER BY COALESCE("fechaPagoManual", "fechaPago"), secuencia) AS pagos
       FROM gestion_pagos g
       WHERE g.business_id = ${businessId} AND "codPro" = ANY(${codigos}::text[]) AND comprobante IS NOT NULL
@@ -1285,7 +1289,7 @@ async function obtenerCtaCte({ organizationId, businessId, sp }) {
         rowId: f.row_id,
         solo80: f.solo80,
         estado: estadoPago({ comprobante: f.comprobante, fecha: f.fecha, total, pagado: comb.pagado, pagoAutomatico: !!prov?.pago_automatico }, desde),
-        pagos: (f.pagos ?? []).map((x) => ({ fecha: x.fecha, importe: Number(x.importe), medio: x.medio, orden: x.orden })),
+        pagos: (f.pagos ?? []).map((x) => ({ fecha: x.fecha, importe: Number(x.importe), medio: x.medio, orden: x.orden, rowId: x.rowId, negocio: x.negocio, manual: !!x.manual, original: x.original })),
         pagosLz: plz.map((x, i) => ({ ...x, importe: Number(x.importe), totalPago: Number(x.totalPago), conciliado: comb.conciliados.includes(i) })),
         deMas: comb.deMas,
       };
