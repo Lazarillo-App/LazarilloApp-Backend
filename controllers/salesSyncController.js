@@ -702,6 +702,17 @@ exports.diagnosticRaw = async (req, res) => {
 // ============================================================================
 // RESUMEN DE VENTAS
 // ============================================================================
+// GET /businesses/:id/sales/servicios?from&to&branch_id — servicios del POS con su importe en el
+// período (para el filtro de Recetas). disponible:false si el negocio no tiene el dato.
+exports.salesServicios = async (req, res, next) => {
+  try {
+    const { from, to, branch_id: branch = null } = req.query;
+    if (!from || !to) return res.status(400).json({ error: 'bad_request', message: 'from y to son requeridos' });
+    const { servicios } = require('../services/ventasPorServicio');
+    res.json({ ok: true, ...(await servicios(req.business.id, { from, to, branch })) });
+  } catch (e) { next(e); }
+};
+
 exports.salesSummary = async (req, res, next) => {
   try {
     const biz = req.business;
@@ -718,6 +729,19 @@ exports.salesSummary = async (req, res, next) => {
       return res.status(400).json({
         error: 'bad_request',
         message: 'from y to son requeridos (YYYY-MM-DD)',
+      });
+    }
+
+    // ?servicio=SALON (Diego 04/12/2026): ventas de un solo servicio del POS, desde el i12s del kit.
+    if (req.query.servicio) {
+      const { resumenServicio } = require('../services/ventasPorServicio');
+      const rows = await resumenServicio(biz.id, { from, to, branch: rawBranchId, servicio: req.query.servicio });
+      const t = rows.reduce((acc, r) => { acc.q += Number(r.total_qty || 0); acc.a += Number(r.total_amount || 0); return acc; }, { q: 0, a: 0 });
+      return res.json({
+        ok: true, business_id: String(biz.id), from, to, source: 'servicio', servicio: req.query.servicio,
+        branch_id: rawBranchId || null,
+        totals: { articles_count: rows.length, total_qty: t.q, total_amount: t.a },
+        items: rows,
       });
     }
 
@@ -987,6 +1011,7 @@ module.exports = {
   exportSalesCsv: exports.exportSalesCsv,
   diagnosticRaw: exports.diagnosticRaw,
   salesSummary: exports.salesSummary,
+  salesServicios: exports.salesServicios,
   salesMonthly: exports.salesMonthly,
   getFirstSaleDate: exports.getFirstSaleDate,
   resolveCredsBizId,
