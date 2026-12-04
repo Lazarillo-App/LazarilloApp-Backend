@@ -20,7 +20,12 @@
 //     adentro de la base no viajan: pesan).
 //  4. Cumpleaños (área Equipo): empleados activos de la nómina con fecha de nacimiento hoy
 //     (hora de Argentina). Diego 30/11/2026, idea de Martín.
-// Cada aviso lleva su área (compras, ventas, equipo): las noticias se arman por área (#169).
+//  5. Receta para revisar (área Recetas, Diego 04/12/2026: «necesito un sector que me diga estas cosas»;
+//     a la H. simple con cheddar le faltaba el medallón y nadie se dio cuenta). Recetas vendidas en los
+//     últimos 30 días cuyo costo (% del precio) es menos del 60 % del de las demás de su subrubro (subrubro
+//     con 5 o más recetas, mediana entre 5 % y 80 %), o menos del 85 % y además les falta un insumo que
+//     llevan 7 de cada 10 del subrubro y que pesa (≥ 25 % del costo típico). Ordenadas por ventas, hasta 10.
+// Cada aviso lleva su área (compras, ventas, equipo, recetas): las noticias se arman por área (#169).
 //
 // Nada está atado a un POS: lee compras (purchase_items), recetas y ventas (sales_daily_items).
 'use strict';
@@ -35,6 +40,7 @@ const MAX_AVISOS = 5;
 const VENTAS_MIN_UNIDADES = 20;
 const VENTAS_UMBRAL = 0.20;
 const MAX_VENTAS = 3;
+const MAX_RECETAS = 10;
 
 const num = (v) => (v == null ? null : Number(v));
 const iso = (d) => (d == null ? null : (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10)));
@@ -106,7 +112,7 @@ function armarAvisos({ precios = [], cargas = [], top = [] }) {
 
 async function avisosDe(businessId, db = pool) {
   const biz = Number(businessId);
-  const [precios, cargas, top, base, ventas, cumples] = await Promise.all([
+  const [precios, cargas, top, base, ventas, cumples, recetas] = await Promise.all([
     db.query(
       `WITH en_recetas AS (
          SELECT ri.insumo_id, count(DISTINCT r.id) AS recetas
@@ -196,6 +202,36 @@ async function avisosDe(businessId, db = pool) {
           AND extract(day FROM e.fecha_nacimiento) = extract(day FROM h.hoy)
         ORDER BY e.nombre`,
       [biz]).catch(() => ({ rows: [] })), // si la migración 178 todavía no corrió, sin cumpleaños
+    // Recetas para revisar: costo muy por debajo de su subrubro (aviso 5).
+    db.query(
+      `WITH v AS (SELECT article_id, sum(amount) AS m FROM sales_daily_items
+                   WHERE business_id = $1 AND day > current_date - 30 GROUP BY 1 HAVING sum(amount) > 0),
+       f AS (SELECT r.id, r.article_id, ma.nombre, ma.subrubro AS sub, ma.precio::float8 AS precio,
+                    (r.costo_total / NULLIF(r.porciones, 0))::float8 AS costo,
+                    (r.costo_total / NULLIF(r.porciones, 0))::float8 / ma.precio::float8 AS fc
+               FROM recetas r JOIN maxi_articles ma ON ma.articulo_id = r.article_id AND ma.business_id = r.business_id
+              WHERE r.business_id = $1 AND r.active AND r.es_promo IS NOT TRUE AND r.servicio IS NULL
+                AND ma.precio > 0 AND r.costo_total > 0 AND COALESCE(ma.subrubro, '') <> ''),
+       med AS (SELECT sub, count(*) AS n, percentile_cont(.5) WITHIN GROUP (ORDER BY fc) AS m,
+                      percentile_cont(.5) WITHIN GROUP (ORDER BY costo) AS mc
+                 FROM f GROUP BY sub HAVING count(*) >= 5),
+       c AS (SELECT f.*, med.m AS med, med.mc, med.n, v.m AS ventas
+               FROM f JOIN med USING (sub) JOIN v USING (article_id)
+              WHERE med.m BETWEEN 0.05 AND 0.8 AND f.fc < med.m * 0.85)
+       SELECT c.article_id, c.nombre, c.sub, c.fc, c.med, c.n, c.ventas, falta.nombre AS falta, falta.cant AS falta_en
+         FROM c
+         LEFT JOIN LATERAL (
+           SELECT max(i.nombre) AS nombre, count(DISTINCT ri.receta_id) AS cant
+             FROM f f2 JOIN receta_items ri ON ri.receta_id = f2.id JOIN insumos i ON i.id = ri.insumo_id
+            WHERE f2.sub = c.sub AND ri.insumo_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM receta_items x WHERE x.receta_id = c.id AND x.insumo_id = ri.insumo_id)
+            GROUP BY ri.insumo_id
+           HAVING count(DISTINCT ri.receta_id) >= 0.7 * c.n AND avg(ri.cantidad * ri.costo_unitario) >= 0.25 * c.mc
+            ORDER BY avg(ri.cantidad * ri.costo_unitario) DESC LIMIT 1) falta ON true
+        WHERE c.fc < c.med * 0.6 OR falta.nombre IS NOT NULL
+        ORDER BY c.ventas DESC
+        LIMIT $2`,
+      [biz, MAX_RECETAS]).catch((e) => { console.warn('[hoy] recetas para revisar:', e.message); return { rows: [] }; }),
   ]);
 
   const { cambios, cargas: cargasRev } = armarAvisos({ precios: precios.rows, cargas: cargas.rows, top: top.rows });
@@ -206,6 +242,11 @@ async function avisosDe(businessId, db = pool) {
     cambios,
     cargas: cargasRev,
     ventas: armarVentas(ventas.rows),
+    recetas: recetas.rows.map((r) => ({
+      tipo: 'receta', area: 'recetas', articleId: Number(r.article_id), nombre: r.nombre, subrubro: r.sub,
+      pct: Math.round(Number(r.fc) * 1000) / 10, pctSubrubro: Math.round(Number(r.med) * 1000) / 10,
+      otras: Number(r.n) - 1, falta: r.falta || null, faltaEn: r.falta_en != null ? Number(r.falta_en) : null,
+    })),
     cumples: cumples.rows.map((e) => ({ tipo: 'cumple', area: 'equipo', empleadoId: Number(e.id), nombre: e.nombre, apellido: e.apellido || null, sector: e.sector || null })),
   };
 }
