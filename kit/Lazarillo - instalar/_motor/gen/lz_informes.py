@@ -183,6 +183,9 @@ def _generar(cod, B, destino, anio):
     if cod == '12T':   # 12 por turno, solo para Lazarillo (lo pide lz_render, no va al Drive/MEGA)
         gen12 = _gen('gen12')
         return len(gen12.generar_12t(B, anio, salida=destino))
+    if cod == '12S':   # 12 por servicio (salón, take away, delivery…), solo para Lazarillo (04/12/2026)
+        gen12 = _gen('gen12')
+        return len(gen12.generar_12s(B, anio, salida=destino))
     if cod == '12PRO':
         gen12pro = _gen('gen12pro')
         return len(gen12pro.generar_12pro(B, anio, destino))

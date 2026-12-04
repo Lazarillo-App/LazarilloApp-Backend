@@ -99,3 +99,54 @@ def generar_12t(B, anio, salida=None, hasta=None):
         for c in ws['F'][1:]: c.number_format = 'mm-dd-yy'
         wb.save(salida)
     return out
+
+
+# 12S (Diego, 04/12/2026: "en recetas quiero poder filtrar las ventas por módulo — salón,
+# takeaway, delivery — según el PDV, otros PDV tienen otros servicios"). El 12 partido por
+# SERVICIO (tipo de venta / circuito del POS), SOLO para Lazarillo: sube a Render como
+# i12s_ventas_por_articulo_por_servicio_<año>; no va al MEGA ni a Transaccionales. Una fila por
+# artículo + día + servicio, con las mismas líneas que el 12 (todo, sin filtros): la suma de los
+# servicios da exactamente el 12. El servicio sale de la cabecera del ticket (mxfac.cod_ctv) y su
+# nombre del maestro de circuitos del PDV (mxctv), tal cual lo llama cada local. Una línea cuyo
+# ticket no está en la cabecera (facturas manuales) va como "Sin servicio".
+def generar_12s(B, anio, salida=None, hasta=None):
+    it  = pd.read_csv(B+"22_ventas_items.tsv", sep="\t", dtype=str, keep_default_na=False)
+    ar  = pd.read_csv(B+"09_articulos.tsv",    sep="\t", dtype=str, keep_default_na=False)
+    fac = pd.read_csv(B+"20_ventas_cab.tsv",   sep="\t", dtype=str, keep_default_na=False)
+    ctv = pd.read_csv(B+"05_circuitos.tsv",    sep="\t", dtype=str, keep_default_na=False)
+    for c in ['cantidad','precio']: it[c+'_d'] = D(it[c])
+    it['f'] = pd.to_datetime(it['fecha'], errors='coerce')
+    w = it[(it.f >= f"{anio}-01-01") & (it.f < f"{anio+1}-01-01")]
+    if hasta is not None:  w = w[w.f <= str(hasta)]
+    w = w.copy()
+    w['V'] = w.cantidad_d * w.precio_d
+
+    K = ['cod_suc','cod_cpb','prefijo','numero']
+    for k in K:
+        w[k] = w[k].astype(str).str.strip()
+        fac[k] = fac[k].astype(str).str.strip()
+    cab = fac[K + ['cod_ctv']].drop_duplicates(subset=K, keep='first')
+    w = w.merge(cab, on=K, how='left')
+    nom_ctv = {str(c).strip(): str(n).strip() for c, n in zip(ctv.codigo, ctv.nombre)}
+    w['SERVICIO'] = [nom_ctv.get(str(c).strip(), 'Sin servicio') if isinstance(c, str) and c.strip() != '' else 'Sin servicio'
+                     for c in w.cod_ctv]
+
+    g = w.groupby(['cod_art','f','SERVICIO'], as_index=False).agg(U=('cantidad_d','sum'), V=('V','sum'))
+    g['CODIGO'] = g.cod_art.astype(int)
+    g = g.sort_values(['CODIGO','f','SERVICIO']).reset_index(drop=True)
+    nom = dict(zip(ar.codigo, ar.nombre))
+
+    out = pd.DataFrame({
+        'CODIGO'  : g.CODIGO.values,
+        'NOMBRE'  : [(nom.get(k) or 'ARTICULOS INEXISTENTES')[:30].ljust(30) for k in g.cod_art],
+        'SERVICIO': g.SERVICIO.values,
+        'UNIDADES': r2(g.U, 3),
+        'IMPORTE' : r2(g.V),
+        'FECHA'   : g.f.values,
+    })
+    if salida:
+        wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Hoja1'
+        for fila in dataframe_to_rows(out, index=False, header=True): ws.append(fila)
+        for c in ws['F'][1:]: c.number_format = 'mm-dd-yy'
+        wb.save(salida)
+    return out

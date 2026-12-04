@@ -206,6 +206,12 @@ router.get(
   ensureFn('sales.listDailyItems', sales.listDailyItems)
 );
 
+/* ───────── Ventas: servicios del POS (salón, take away…) del período ───────── */
+router.get(
+  '/:id/sales/servicios',
+  ensureFn('sales.salesServicios', sales.salesServicios)
+);
+
 /* ───────── Ventas: resumen por artículo ───────── */
 router.get(
   '/:id/sales/summary',
