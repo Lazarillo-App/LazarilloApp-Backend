@@ -33,7 +33,11 @@ const SOURCE = 'cucina';
 const DIAS_HISTORIAL = 90;   // primera vez: 3 meses (en tramos, repartido en varias noches si no alcanza el cupo)
 const DIAS_REPASO = 3;       // cada noche se repasan los últimos días (cajas que cierran tarde)
 const CUPO_DIARIO = 45;      // de las 50 que da Cucina: margen para «Traer ahora» y la conexión
-const POR_PAGINA = 500;
+// 04/12/2026: con 500 renglones Cucina falla adentro (contesta 200 con «Status: 500 … ORA-06502»: su JSON no
+// puede pasar de ~32 KB y cada renglón de ventas por producto ocupa ~126 bytes). 200 ≈ 25 KB; si igual falla,
+// la página se achica sola a la mitad (ver todas()).
+const POR_PAGINA = 200;
+const PAGINA_MINIMA = 25;
 const ART_BASE = 700000000;  // números de artículo de Cucina: fuera de MaxiRest, Fudo (chicos) y Wona (800M)
 const TZ = 'America/Argentina/Buenos_Aires';
 const TRAER_DEFAULT = { ventas: true, articulos: true };
@@ -53,6 +57,9 @@ function sumarDias(dia, n) {
 }
 function diaDe(v) {
   if (!v) return null;
+  // Una columna DATE llega como medianoche UTC: pasarla a hora argentina la corría al día anterior (el cupo
+  // de consultas de hoy se mostraba en 0 y «ventas hasta» un día antes). 04/12/2026.
+  if (v instanceof Date && v.getUTCHours() === 0 && v.getUTCMinutes() === 0 && v.getUTCSeconds() === 0) return v.toISOString().slice(0, 10);
   if (v instanceof Date) return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(v);
   const s = String(v);
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
@@ -219,18 +226,32 @@ function cliente(apiKey, bid = null) {
     await gastarConsulta(bid);
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)])).toString();
     const r = await fetch(`${API}${ruta}${qs ? `?${qs}` : ''}`, { headers: { 'User-Agent': UA, Accept: 'application/json', 'x-api-key': apiKey } });
+    const cuerpo = await r.text().catch(() => '');
     let j = null;
-    try { j = await r.json(); } catch { /* respuesta no JSON */ }
+    try { j = JSON.parse(cuerpo); } catch { /* respuesta no JSON */ }
     if (r.status === 401 || r.status === 403) throw new ErrorCucina('cucina_clave_invalida', 'Cucina no aceptó la API Key (o no tiene permiso para esa sucursal).');
     if (r.status === 429) throw new ErrorCucina('cucina_sin_cupo', 'Cucina avisó que se terminaron las consultas de hoy: lo que falta sigue esta noche.');
-    if (!r.ok || j == null) throw new ErrorCucina('cucina_error', `Cucina respondió ${r.status} en ${ruta}`);
+    // Cucina (Oracle APEX) a veces contesta 200 con un error adentro: «Status: 500 … {"error":"ORA-…"}».
+    if (j == null && /^\s*Status:\s*5\d\d/i.test(cuerpo)) {
+      const m = /\{[\s\S]*\}\s*$/.exec(cuerpo);
+      let msg = ''; try { msg = m ? JSON.parse(m[0]).error || '' : ''; } catch { /* sin detalle */ }
+      throw new ErrorCucina('cucina_error_interno', `Cucina tuvo un error interno en ${ruta}${msg ? ` (${String(msg).slice(0, 80)})` : ''}`);
+    }
+    if (!r.ok || j == null) throw new ErrorCucina('cucina_error', `Cucina respondió ${r.status} en ${ruta}${j == null ? ' (sin datos legibles)' : ''}`);
     return j;
   };
   /** Todas las páginas de una lista (cada página es una consulta). */
   const todas = async (ruta, params, clave) => {
     const out = [];
-    for (let offset = 0, vueltas = 0; vueltas < 40; vueltas++) {
-      const j = await pedir(ruta, { ...params, limit: POR_PAGINA, offset });
+    let limite = POR_PAGINA;
+    for (let offset = 0, vueltas = 0; vueltas < 80; vueltas++) {
+      let j;
+      try { j = await pedir(ruta, { ...params, limit: limite, offset }); }
+      catch (e) {
+        // respuesta demasiado grande para Cucina: la misma página, a la mitad
+        if (e.code === 'cucina_error_interno' && limite > PAGINA_MINIMA) { limite = Math.max(PAGINA_MINIMA, Math.floor(limite / 2)); continue; }
+        throw e;
+      }
       const lista = Array.isArray(j?.[clave]) ? j[clave] : [];
       out.push(...lista);
       if (!hayMas(j) || !lista.length) break;
@@ -657,5 +678,5 @@ module.exports = {
   // para tests y scripts
   _isoDeCucina: isoDeCucina, _aCucina: aCucina, _tramos: tramos, _porDiaDeResumen: porDiaDeResumen, _filasPanel: filasPanel,
   _ventasPorProducto: ventasPorProducto, _productosDeCarta: productosDeCarta, _articuloDe: articuloDe, _normalizarTraer: normalizarTraer,
-  _medioDe: medioDe, _sucursalesDe: sucursalesDe, _hayMas: hayMas,
+  _medioDe: medioDe, _sucursalesDe: sucursalesDe, _hayMas: hayMas, _cliente: cliente, _diaDe: diaDe,
 };
