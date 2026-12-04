@@ -61,7 +61,7 @@ router.get('/', requireBusinessAccess, async (req, res, next) => {
       [businessId, conBalance]
     );
     const r = rows[0] || {};
-    const recetas = (r.r_ventas || r.r_compras)
+    let recetas = (r.r_ventas || r.r_compras)
       ? { ventas: r.r_ventas || null, compras: r.r_compras || null }
       : null;
     const balance = conBalance && (r.b_ventas || r.b_compras)
@@ -74,6 +74,10 @@ router.get('/', requireBusinessAccess, async (req, res, next) => {
     const actualizando = recetasEnCurso(businessId) || (conBalance && await balanceActualizando());
     let kit = null;
     try { kit = await frescuraKit(businessId); } catch (e) { console.warn('[pulso] kit', e.message); }
+    // Recetas solo se actualiza sola desde el kit (MaxiRest). Un negocio sin kit (Cucina, Fudo, carga a mano)
+    // carga las recetas a mano: no tiene sentido mostrarla en el pulso ni pedirla (usuaria 04/12/2026, RENATO:
+    // «el balance ya está, que es lo que necesitamos; recetas debe cargarlo manual, de nada sirve que lo pida»).
+    if (!kit) recetas = null;
     // Por sucursal (Diego, 10/11): a cada PC del kit se le suma hasta dónde llegó Recetas en SU
     // sucursal (branch_id; la principal es NULL), para avisar si la app no tomó lo que subió.
     if (kit?.sucursales?.length) {
@@ -141,7 +145,10 @@ router.post('/actualizar', requireBusinessAccess, async (req, res, next) => {
 
     // Recetas: ventas (12) y compras/pagos (25, 80) desde el kit (services/recetasDesdeKit.js;
     // el mismo proceso corre solo cada hora cuando el kit sube algo nuevo).
-    const recetas = dispararRecetas(businessId, 'pulso');
+    // (solo con kit: sin kit, Recetas se carga a mano — ver el GET)
+    let conKit = false;
+    try { conKit = !!(await frescuraKit(businessId)); } catch { conKit = false; }
+    const recetas = conKit ? dispararRecetas(businessId, 'pulso') : 'sin_kit';
 
     // Balance: la ingesta del kit (lee solo lo que cambió; candado compartido con el cron).
     let balance = 'en_curso';
