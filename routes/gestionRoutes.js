@@ -241,6 +241,10 @@ router.get('/pagos-proveedor/comprobante/:id', async (req, res, next) => {
     res.send(f.datos);
   } catch (e) { next(e); }
 });
+// Qué renglones de una factura cubre cada pago (usuaria 04/12/2026, convenio de pago con ARCA).
+const pagoRenglones = require('../services/gestion/pagos-proveedor/pago-renglones');
+router.get('/pago-renglones', responder((req) => pagoRenglones.obtener({ ...req.gestion, query: req.query })));
+router.put('/pago-renglones', responder((req) => pagoRenglones.guardar({ ...req.gestion, usuario: usuarioDe(req), body: req.body })));
 // Archivo de la factura (usuaria 04/12/2026): foto o PDF de una factura de proveedor, aunque ya esté paga.
 const facturaAdjunto = require('../services/gestion/pagos-proveedor/factura-adjunto');
 router.get('/facturas-adjuntos', responder((req) => facturaAdjunto.listar({ ...req.gestion, codPro: req.query.codPro })));

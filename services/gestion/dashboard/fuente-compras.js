@@ -38,6 +38,25 @@ const COLS = (b) => sql.raw(`
   ${b}."conceptoCodigo", ${b}."conceptoCodigoManual", ${b}.concepto, ${b}.detalle,
   ${b}.observac, ${b}."observacManual", ${b}.proveedor, ${b}."proveedorId", ${b}.codigo`);
 
+// Renglones tildados de la factura de la fila `b` para un pago (ref = '80:<rowId>' | 'lz:<id del pago>'):
+//   hay      → la factura tiene algún renglón tildado (si no, todo como antes)
+//   del_pago → este pago tiene renglones tildados;  mio → la fila b es uno de ellos
+//   de_otro  → la fila b está tildada en OTRO pago
+//   den_pago → suma de los renglones de este pago;   den_pend → suma de los renglones sin tildar
+function renglonesDelPago(ref) {
+  return sql`(SELECT
+      EXISTS (SELECT 1 FROM gestion_pago_renglones r WHERE r.business_id = b.biz_compra AND r.comprobante = b.comp AND r.cod_pro = b.codigo AND r.branch_id IS NOT DISTINCT FROM b.suc_compra) AS hay,
+      EXISTS (SELECT 1 FROM gestion_pago_renglones r WHERE r.business_id = b.biz_compra AND r.comprobante = b.comp AND r.cod_pro = b.codigo AND r.branch_id IS NOT DISTINCT FROM b.suc_compra AND r.pago_ref = ${ref}) AS del_pago,
+      EXISTS (SELECT 1 FROM gestion_pago_renglones r WHERE r.business_id = b.biz_compra AND r.compra_row_id = b."rowId" AND r.pago_ref = ${ref}) AS mio,
+      EXISTS (SELECT 1 FROM gestion_pago_renglones r WHERE r.business_id = b.biz_compra AND r.compra_row_id = b."rowId" AND r.pago_ref <> ${ref}) AS de_otro,
+      (SELECT SUM(COALESCE(x."importeManual", x.importe)) FROM gestion_compras x JOIN gestion_pago_renglones r ON r.business_id = x.business_id AND r.compra_row_id = x."rowId"
+        WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x.codigo = b.codigo AND r.pago_ref = ${ref}) AS den_pago,
+      (SELECT SUM(COALESCE(x."importeManual", x.importe)) FROM gestion_compras x
+        WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x.codigo = b.codigo
+          AND NOT EXISTS (SELECT 1 FROM gestion_pago_renglones r WHERE r.business_id = x.business_id AND r.compra_row_id = x."rowId")) AS den_pend
+    )`;
+}
+
 // Rendimiento (revisión 27/10/2026): la vista ya trae periodo, comprobante y
 // fechaPago (no se vuelve a juntar con compras), y en Financiera la base es NOT
 // MATERIALIZED para que el filtro de PDV / local / año llegue hasta las tablas en
@@ -76,43 +95,64 @@ function fuenteCompras(modo, desde = impagasDesde(null, process.env.IMPAGAS_DESD
     WHERE b.es_gv
     UNION ALL
     -- Facturas con pagos en el 80: una fila por pago, por la parte que cubre.
+    -- Con renglones tildados (gestion_pago_renglones, convenio con ARCA 04/12/2026): el pago va solo a SUS renglones
+    -- (en proporción entre ellos); un pago sin tildes va a los renglones que siguen pendientes. Sin ningún tilde en
+    -- la factura, como siempre (proporcional a todos).
+    SELECT * FROM (
     SELECT ${COLS("b")},
-      COALESCE(b."importeManual", b.importe) * pg.importe
-        / COALESCE(NULLIF(pg.total, 0), NULLIF((
-            SELECT SUM(COALESCE(x."importeManual", x.importe)) FROM gestion_compras x
-            WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x.codigo = b.codigo
-          ), 0))  AS importe,
+      CASE WHEN NOT rp.hay THEN pr.prop
+           WHEN rp.del_pago THEN CASE WHEN rp.mio THEN COALESCE(b."importeManual", b.importe) * pg.importe / NULLIF(rp.den_pago, 0) ELSE 0 END
+           WHEN COALESCE(rp.den_pend, 0) = 0 THEN pr.prop
+           WHEN rp.de_otro THEN 0
+           ELSE COALESCE(b."importeManual", b.importe) * pg.importe / rp.den_pend
+      END AS importe,
       NULL::numeric AS "importeManual",
       COALESCE(pg."fechaPagoManual", pg."fechaPago")::timestamp(3) AS fecha, NULL::timestamp(3) AS "fechaManual",
       pg."rowId" AS "pagoRef"
     FROM base b
     JOIN gestion_pagos pg ON pg.business_id = b.biz_compra AND pg.branch_id IS NOT DISTINCT FROM b.suc_compra AND pg.comprobante = b.comp AND pg."codPro" = b.codigo
       AND COALESCE(pg."fechaPagoManual", pg."fechaPago") IS NOT NULL AND pg.importe IS NOT NULL
+    CROSS JOIN LATERAL (SELECT COALESCE(b."importeManual", b.importe) * pg.importe
+        / COALESCE(NULLIF(pg.total, 0), NULLIF((
+            SELECT SUM(COALESCE(x."importeManual", x.importe)) FROM gestion_compras x
+            WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x.codigo = b.codigo
+          ), 0)) AS prop) pr
+    CROSS JOIN LATERAL ${renglonesDelPago(sql`'80:' || pg."rowId"`)} rp
     WHERE NOT b.es_gv
+    ) q80 WHERE q80.importe IS DISTINCT FROM 0
     UNION ALL
     -- Pagos cargados en Lazarillo (Etapa 4): una fila por imputación, por la parte que
     -- cubre. El mismo pago que ya trae el 80 (importe ±1 peso, fecha ±10 días) no se repite.
+    SELECT * FROM (
     SELECT ${COLS("b")},
-      COALESCE(b."importeManual", b.importe) * a.importe
-        / COALESCE(NULLIF((
-            SELECT MAX(x.total) FROM gestion_pagos x
-            WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x."codPro" = b.codigo
-          ), 0), NULLIF((
-            SELECT SUM(COALESCE(x."importeManual", x.importe)) FROM gestion_compras x
-            WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x.codigo = b.codigo
-          ), 0))  AS importe,
+      CASE WHEN NOT rp.hay THEN pr.prop
+           WHEN rp.del_pago THEN CASE WHEN rp.mio THEN COALESCE(b."importeManual", b.importe) * a.importe / NULLIF(rp.den_pago, 0) ELSE 0 END
+           WHEN COALESCE(rp.den_pend, 0) = 0 THEN pr.prop
+           WHEN rp.de_otro THEN 0
+           ELSE COALESCE(b."importeManual", b.importe) * a.importe / rp.den_pend
+      END AS importe,
       NULL::numeric AS "importeManual",
       pp.fecha::timestamp(3) AS fecha, NULL::timestamp(3) AS "fechaManual",
       ('lz:' || a.id)::text AS "pagoRef"
     FROM base b
     JOIN gestion_aplicaciones_pago_proveedor a ON a.business_id = b.biz_compra AND a.branch_id IS NOT DISTINCT FROM b.suc_compra AND a.comprobante = b.comp AND a."codPro" = b.codigo
     JOIN gestion_pagos_proveedor pp ON pp.id = a."pagoId" AND pp."anuladoEn" IS NULL
+    CROSS JOIN LATERAL (SELECT COALESCE(b."importeManual", b.importe) * a.importe
+        / COALESCE(NULLIF((
+            SELECT MAX(x.total) FROM gestion_pagos x
+            WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x."codPro" = b.codigo
+          ), 0), NULLIF((
+            SELECT SUM(COALESCE(x."importeManual", x.importe)) FROM gestion_compras x
+            WHERE x.business_id = b.biz_compra AND x.branch_id IS NOT DISTINCT FROM b.suc_compra AND x.comprobante = b.comp AND x.codigo = b.codigo
+          ), 0)) AS prop) pr
+    CROSS JOIN LATERAL ${renglonesDelPago(sql`'lz:' || pp.id`)} rp
     WHERE NOT b.es_gv
       AND NOT EXISTS (
         SELECT 1 FROM gestion_pagos pg
         WHERE pg.business_id = b.biz_compra AND pg.branch_id IS NOT DISTINCT FROM b.suc_compra AND pg.comprobante = b.comp AND pg."codPro" = b.codigo
           AND COALESCE(pg."fechaPagoManual", pg."fechaPago") IS NOT NULL AND ABS(pg.importe - a.importe) <= 1 AND ABS(COALESCE(pg."fechaPagoManual", pg."fechaPago")::date - pp.fecha) <= 10
       )
+    ) qlz WHERE qlz.importe IS DISTINCT FROM 0
     UNION ALL
     -- Sin pagos en el 80 ni en Lazarillo pero cuentan en su fecha (NC, pago automático, antes de la cobertura).
     SELECT ${COLS("b")},
