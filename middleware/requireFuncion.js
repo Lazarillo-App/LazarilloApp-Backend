@@ -9,7 +9,8 @@ const ajustes = require('../services/ajustesService');
 
 const AREA_DE = {
   tableros: 'operacion', rrhh: 'operacion',
-  resultados: 'rentabilidad', recetas: 'rentabilidad', stock: 'rentabilidad', compras: 'rentabilidad',
+  resultados: 'rentabilidad', recetas: 'rentabilidad', presupuestador: 'rentabilidad',
+  stock: 'rentabilidad', compras: 'rentabilidad',
   conciliacion: 'administracion', 'movimientos-bancarios': 'administracion', clientes: 'administracion',
 };
 
