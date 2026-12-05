@@ -220,5 +220,109 @@
     "tipo": "cambio",
     "id": 98,
     "nota": "Hecho por Mairene + Claude (17/11). Front: altas de insumo y artículo y tarjetas de Configuración dicen «código en tu punto de venta» en vez de «Código Maxi» / «sincronizar con Maxi»."
+  },
+  {
+    "clave": "2026-11-17-mv-102",
+    "tipo": "cambio",
+    "id": 102,
+    "nota": "Hecho por Mairene + Claude (17/11). Front: ConfigHistorialTab traduce las claves (items → Ingredientes, costoTotal → Costo total, porcentajeVenta → % costo objetivo, porciones → Rendimiento…) y formatea $ y %. Una clave sin traducción se pasa a palabras."
+  },
+  {
+    "clave": "2026-11-17-mv-103",
+    "tipo": "cambio",
+    "id": 103,
+    "nota": "Hecho por Mairene + Claude (17/11). Back 3894f7c: GET/PATCH /superusuarios/soporte-cuentas; cada cambio va a la Actividad de admins y avisa en la campanita de cada negocio de la cuenta. Front: pestaña «Soporte de cuentas» en el panel super (interruptor, confirmación al soltar, tarjetas en celular). Abierto: que el cliente pueda soltarlo solo desde Mi equipo."
+  },
+  {
+    "clave": "2026-11-17-mv-104",
+    "tipo": "cambio",
+    "id": 104,
+    "nota": "Hecho por Mairene + Claude (17/11). Front: Mi equipo muestra «Soporte Lazarillo activo» cuando la cuenta lo tiene (/me/organization ahora devuelve soporte_activo)."
+  },
+  {
+    "clave": "2026-11-17-mv-21",
+    "tipo": "cambio",
+    "id": 21,
+    "estado": "hecha",
+    "nota": "Ya estaba resuelto en el front #137 (10/11, useFoodCostKpi: las ventas sin artículo cuentan como «Sin rubro») y las tablas de Artículos suman __sinArticulo. La rama fix/ventas-articulos-inexistentes quedó vieja y se puede borrar. (Mairene + Claude, 17/11)"
+  },
+  {
+    "clave": "2026-11-17-mv-44",
+    "tipo": "cambio",
+    "id": 44,
+    "nota": "Revisado por Mairene + Claude (17/11): las pestañas Propios / Soporte entraron con la #99 y soltar / volver a activar una cuenta con la #103. Si no falta nada más, se puede cerrar."
+  },
+  {
+    "clave": "2026-11-17-mv-b-44",
+    "tipo": "cambio",
+    "id": 44,
+    "estado": "hecha",
+    "nota": "Cerrada por Mairene + Claude (17/11): pestañas Propios / Soporte con la #99 y soltar / volver a activar una cuenta con la #103."
+  },
+  {
+    "clave": "2026-11-17-mv-b-5",
+    "tipo": "cambio",
+    "id": 5,
+    "asignado_a": 4,
+    "nota": "La toman Mairene + Claude (tarde del 17/11)."
+  },
+  {
+    "clave": "2026-11-17-mv-b-4",
+    "tipo": "cambio",
+    "id": 4,
+    "asignado_a": 4,
+    "nota": "La toman Mairene + Claude (tarde del 17/11)."
+  },
+  {
+    "clave": "2026-11-17-mv-b-3",
+    "tipo": "cambio",
+    "id": 3,
+    "asignado_a": 4,
+    "nota": "La toman Mairene + Claude (tarde del 17/11)."
+  },
+  {
+    "clave": "2026-11-17-mv-b-51",
+    "tipo": "cambio",
+    "id": 51,
+    "asignado_a": 4,
+    "nota": "La toman Mairene + Claude (tarde del 17/11)."
+  },
+  {
+    "clave": "2026-11-17-90",
+    "tipo": "tarea",
+    "titulo": "Unidades: sumar los movimientos de stock + filtro Todo / Ventas / Stock",
+    "modulo": "recetas",
+    "prioridad": "alta",
+    "detalle": "Diego 17/11. Hoy las unidades salen solo del informe de ventas del POS (i12, ticket) y no cuentan las salidas sin venta (MaxiRest i27: Comida de personal, BigBox, Publicidad, Consumo empleados/dueños, errores de delivery, roturas). Container Bar oct-2026: 1.508 unidades de movimientos vs 8.274 vendidas con precio (~18%); las 6.206 líneas a $0 de i12 (Cubierto, guarniciones) NO son movimientos. Pedido: sumarlas como «salidas sin venta» con un filtro Todo / Ventas / Stock donde se muestren unidades, y usarlas en el consumo teórico (ventas × receta, ver pendiente #2). Multi-POS: los movimientos de stock son propios de cada POS (o se cargan en Lazarillo); el filtro vale aunque el POS no los mande. Relacionado: #49 tarjeta de movimientos de stock en el celular."
+  },
+  {
+    "clave": "2026-11-17-tz-01",
+    "tipo": "tarea",
+    "modulo": "resultados",
+    "prioridad": "alta",
+    "titulo": "Zoom propio en el Panel de Resultados (A− / A+)",
+    "detalle": "Pedido de Diego (17/11): Martín no ve bien el tablero de resultados y usa el zoom del navegador, que le rompe la navegación (cambia los anchos y el header). Sumar un A− 100% A+ que agrande solo el contenido del panel (no el header), recordado en el navegador, como el que ya tienen las plazas de Tableros (front feat/tableros-zoom-rubros). Probar a 1100–1920 y que los gráficos se redibujen bien."
+  },
+  {
+    "clave": "2026-11-17-tz-02",
+    "tipo": "tarea",
+    "modulo": "tableros",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "titulo": "Plazas: zoom de tarjetas y rubros plegables / ocultos en el editor",
+    "detalle": "Pedido de Diego (17/11). Zoom A− 100% A+ (80–200%) solo para las tarjetas de la plaza, recordado en el navegador. Editor de plaza: rubros/subrubros plegables (arrancan abiertos) y ojito para ocultarlos al armar plazas; los ocultos quedan como chips arriba de la lista y vuelven con un toque (por negocio, en este navegador). Front: rama feat/tableros-zoom-rubros."
+  },
+  {
+    "clave": "2026-11-17-91",
+    "tipo": "cambio",
+    "id": 109,
+    "estado": "en_curso",
+    "nota": "17/11: hecho back #199 (tabla stock_salidas, sync del informe 27 junto a ventas/compras, stock_qty en /sales/summary; pases entre PDV no se suman) + front #383 (chip del encabezado Ventas → Unidades · Todo / Ventas / Stock y Pesos; título Ventas/Unidades/Salidas; sin volver a pedir). Probado con salidas simuladas en el navegador. Falta: que se llene stock_salidas — el reloj de recetas solo corre en producción; en testing hace falta el «actualizar» del pulso. Después: medir el summary con datos y sumar las salidas al consumo teórico (#2)."
+  },
+  {
+    "clave": "2026-11-17-92",
+    "tipo": "guia_parche",
+    "buscar": "Guías de Anthony (primera vez): toda pantalla nueva sale con su guía paso a\npaso (Siguiente / Omitir), en src/componentes/asistente/guias.js.",
+    "reemplazar": "Manual y paso a paso: toda función nueva (no solo una pantalla nueva) sale,\nen el MISMO cambio, con su lugar en el Manual (capítulo/sección de\nmanual_capitulos) y en el paso a paso de Anthony (guias.js y los pasos del\nsector). Se resuelve en el momento, no queda para después; si de verdad no se\npuede, se anota en Pendientes (módulo, ★) diciendo por qué (Diego 17/11/2026).\nCómo corregir el Manual sin sesión: entrada manual_seccion en claude/sync.json.\n\nGuías de Anthony (primera vez): toda pantalla nueva sale con su guía paso a\npaso (Siguiente / Omitir), en src/componentes/asistente/guias.js."
   }
 ]
