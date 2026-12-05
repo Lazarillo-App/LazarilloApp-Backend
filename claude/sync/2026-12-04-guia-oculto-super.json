@@ -1,0 +1,8 @@
+[
+  {
+    "clave": "2026-12-04-guia-oculto-super",
+    "tipo": "guia_parche",
+    "buscar": "Después de subir, verificar que lo que quedó en el repo es idéntico a lo local\n(blob) y, si otro chat tocó el mismo archivo, que sus cambios sigan.",
+    "reemplazar": "Después de subir, verificar que lo que quedó en el repo es idéntico a lo local\n(blob) y, si otro chat tocó el mismo archivo, que sus cambios sigan.\n\nLo que no está terminado sube igual, pero oculto (Diego 04/12/2026): una función\na medio hacer no espera a estar completa para ir a testing. Sube y la ven SOLO\nlos super usuarios, hasta que uno de ellos se la habilite a los negocios.\n· Cómo: se agrega su id al Panel super › «Funciones por negocio» › «Default ·\n  todos los negocios» (ajuste modulos_ocultos, alcance global). Los negocios\n  cuyo dueño es super usuario la ven igual —el servidor les muestra todo—, así\n  se prueba con datos reales; al resto no le aparece ni en Inicio, ni en el menú\n  de módulos, ni entrando por la URL (FuncionVisible la manda a /inicio).\n· Para habilitarla: un super usuario la saca del default (queda para todos) o se\n  la pone a medida a un negocio puntual, desde esa misma pantalla.\n· Si la función es nueva, primero hay que darla de alta en AREAS de\n  src/funciones.jsx; si no está ahí, no hay qué ocultar ni qué habilitar.\n· Adentro de lo que ya se ve, las partes que todavía no andan se dejan UBICADAS\n  en su lugar definitivo, con el botón o la pestaña marcados «Próximo» y sin\n  acción (title «Próximamente» + control deshabilitado). Así se entiende para\n  dónde va la pantalla y no hay que rediseñarla después.\n· Vale para un sector entero o para una parte de una pantalla."
+  }
+]
