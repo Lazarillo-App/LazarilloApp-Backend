@@ -1,0 +1,24 @@
+[
+  {
+    "clave": "2026-12-05-presu-187-nota",
+    "tipo": "cambio",
+    "id": 187,
+    "nota": "ETAPA 1 EN TESTING (04/12). Front PR #574 + #575, back PR #323. Pantalla /presupuestador en Rentabilidad: elegís rubro, 6 meses fijos, índice de PRECIOS e índice de COSTOS por separado (tu canasta, IPC INDEC o a mano). El costo % proyectado sale solo cuando los dos difieren; fila ámbar = se pasa del objetivo en algún mes. Redondeo hacia arriba al paso de la empresa, componiendo sobre el precio exacto. Muestra 50 artículos y suma de a 200. Vista celular con tarjetas, estados sin datos, capítulo del Manual y guía de Anthony. Sube OCULTA: está en el default de modulos_ocultos, así que hoy solo la ven los negocios de super usuario. Dos fallas encontradas al verificar y corregidas: bucle infinito de renders por depender del objeto activeBranchFilter, y la vista celular de 82.000 px de alto con la carta entera. Queda la ETAPA 2: exportar el PDF de la plantilla (el botón ya está ubicado, marcado «Próximo»)."
+  },
+  {
+    "clave": "2026-12-05-presu-etapa2",
+    "tipo": "tarea",
+    "titulo": "Presupuestador etapa 2: exportar el PDF con los precios",
+    "modulo": "recetas",
+    "prioridad": "normal",
+    "detalle": "Segunda etapa del #187. Subir el PDF de diseño del menú, detectar los espacios de precio (son recuadros blancos; probado sobre el menú de Festejos: encontró los 12 exactos con posición y tamaño), asignar un artículo a cada uno una sola vez y guardarlo como plantilla reutilizable. Después se descarga el PDF del mes elegido en las solapas. El botón ya está en la pantalla, marcado «Próximo». Diseño en el Drive: Desarrollo › presupuestador."
+  },
+  {
+    "clave": "2026-12-05-funciones-faltantes",
+    "tipo": "tarea",
+    "titulo": "Funciones por negocio: faltan ids en la lista válida del back",
+    "modulo": "super",
+    "prioridad": "normal",
+    "detalle": "IDS_FUNCIONES de services/ajustesService.js (y AREA_DE de middleware/requireFuncion.js) no tienen 'produccion', 'mantenimiento' ni las cuatro de RRHH (rrhh-cronogramas, rrhh-nomina, rrhh-liquidacion, rrhh-fichaje), que sí están en AREAS de src/funciones.jsx. Mientras falten, el Panel super rechaza ocultarlas con funciones_invalidas. El 04/12 se agregó solo 'presupuestador' (back PR #323) para no cambiar el comportamiento de pantallas sin probar. Al sumarlas, probar que cada una se oculta y se vuelve a habilitar."
+  }
+]
