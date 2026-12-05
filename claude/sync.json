@@ -596,5 +596,46 @@
     "prioridad": "alta",
     "titulo": "Importes en formato moneda mientras se escriben (CampoImporte)",
     "detalle": "Pedido de Diego 19/11: «no quiero contar ceros». Front #419: CampoImporte.jsx (formato $ 10.000 al tipear, cursor estable, punto del teclado numérico = coma) en Precio de referencia de Nuevo/Editar insumo y Precio de Nuevo/Editar artículo. Regla «Importes» sumada a la Guía."
+  },
+  {
+    "clave": "2026-11-19-importes-03",
+    "tipo": "tarea",
+    "modulo": "general",
+    "prioridad": "normal",
+    "titulo": "Pasar todos los campos de importe a CampoImporte",
+    "detalle": "Regla «Importes» de la Guía (19/11). Quedan con $ y sin formato al tipear: EditarItemModal, RecetaModal/ItemRow, RecetaModal/TabFichaInsumo, RecetaModal/PieCostos, AgregarArticuloModal. La carga de factura y los pagos ya formatean en vivo con su propio código (fmtImp / ImporteInput): unificarlos con CampoImporte cuando se toquen. Revisar también tablas: importes a la derecha con tabular-nums."
+  },
+  {
+    "clave": "2026-11-19-art-pest-guia-01",
+    "tipo": "guia_parche",
+    "buscar": "Márgenes del modal: cada vez que se toca un modal,",
+    "reemplazar": "Un modal, un solo juego de piezas (Diego 19/11/2026): cuando un modal tiene pestañas, o se juntan dos modales en uno, todo lo que comparten se unifica. El encabezado (foto, nombre, flechas ‹ ›, descripción, pestañas e íconos) y el pie (Guardar, Borrar, Cancelar) quedan en el mismo lugar, con el mismo tamaño y el mismo componente en todas las pestañas: al cambiar de pestaña solo cambia el cuerpo. Se reutiliza el componente que ya existe, nunca una copia ni uno parecido: se ve igual y el proyecto queda más liviano. Referencia: modal del artículo (FICHA / RECETA) con BotonesReceta.\n\nMárgenes del modal: cada vez que se toca un modal,"
+  },
+  {
+    "clave": "2026-11-19-art-pest-04",
+    "tipo": "cambio",
+    "titulo": "Modal del artículo con pestañas FICHA / RECETA (como insumos)",
+    "nota": "Diego 19/11: la ficha usa la misma foto del encabezado (mismo lugar que en Receta) y el mismo pie que Receta (BotonesReceta: Guardar arriba, Borrar y Cancelar abajo). Regla nueva en la Guía: un modal, un solo juego de piezas."
+  },
+  {
+    "clave": "2026-11-19-art-pest-guia-02",
+    "tipo": "guia_parche",
+    "buscar": "con el mismo tamaño y el mismo componente en todas las pestañas: al cambiar de pestaña solo cambia el cuerpo.",
+    "reemplazar": "con el mismo tamaño y el mismo componente en todas las pestañas: al cambiar de pestaña solo cambia el cuerpo. El pie es UNO solo (mismo contenedor, fondo, alto y posición), no uno por pestaña, y el modal tiene alto fijo: al cambiar de pestaña no se corre nada (ni las pestañas, ni los botones, ni el pie). Lo que no aplica en una pestaña se oculta dejando su lugar. Se verifica capturando las dos pestañas al mismo ancho y comparándolas."
+  },
+  {
+    "clave": "2026-11-19-pase-c",
+    "tipo": "tarea",
+    "titulo": "Panel super: tarjeta «Último pase a producción» (✓ completo / ✗ faltan N cambios)",
+    "detalle": "Diego (19/11): ★ importante. Ver en el panel, para Diego y Mairene, si el último pase de testing a main quedó completo. Hoy existe el control automático en GitHub (workflow «Control del pase a producción» en los dos repos: en cada push a main compara lo que traía testing con lo que quedó en main y, si falta algo, abre un issue «Pase a producción incompleto»). La tarjeta mostraría ese resultado + el estado del deploy de producción en Render (live / falló) + si las entradas de claude/sync.json se aplicaron.",
+    "modulo": "general",
+    "prioridad": "alta",
+    "estado": "pendiente"
+  },
+  {
+    "clave": "2026-11-19-art-pest-05",
+    "tipo": "cambio",
+    "titulo": "Modal del artículo con pestañas FICHA / RECETA (como insumos)",
+    "nota": "Diego 19/11: pie unificado de verdad — FICHA y RECETA usan el MISMO pie (costos + Guardar/Borrar/Cancelar); en FICHA los botones guardan la ficha. Alto fijo del modal y «Marcar» oculto sin perder su lugar: nada se corre al cambiar de pestaña. FALLA vieja que ahora afecta a las dos pestañas: en celular (390) el pie corta Precio sugerido y no se ven los botones."
   }
 ]
