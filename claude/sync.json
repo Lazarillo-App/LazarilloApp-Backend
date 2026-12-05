@@ -431,5 +431,150 @@
     "id": 17,
     "estado": "hecha",
     "nota": "Ya estaba hecho (revisado 18/11, front dfd3347 #30 y b734af8 #44): «+ Crear proveedor» primero en el desplegable, Enter tabula en los desplegables y el proveedor abre su ficha compartida (con cuenta corriente)."
+  },
+  {
+    "clave": "2026-11-18-mv-110",
+    "tipo": "cambio",
+    "id": 110,
+    "estado": "en_curso",
+    "nota": "Mairene + Claude 18/11 (front 1cddf0c): A− 100 % A+ al lado de pantalla completa (se ve también maximizado), de 80 a 150 %, recordado en el navegador (panel.zoom). Agranda las tarjetas y el contenido de la tabla con CSS zoom, no el header ni las barras. Los gráficos de evolución son cajas, escalan parejo. Falta probarlo en 1100–1920 con datos reales."
+  },
+  {
+    "clave": "2026-11-18-mv-10",
+    "tipo": "cambio",
+    "id": 10,
+    "estado": "en_curso",
+    "nota": "Mairene + Claude 18/11 (back 03f1d2f, front 424f085): borrar un aumento de Tu canasta deja aviso al equipo «Se borró el aumento de precios del dd/mm/aaaa» con «Deshacer ›» en la campana, que lo vuelve a anotar en la misma sucursal (reactiva uno detectado o recrea uno manual). Falta probarlo."
+  },
+  {
+    "clave": "2026-11-18-claude-01",
+    "tipo": "tarea",
+    "titulo": "Proyección de ventas: sumar las facturas grandes que se repiten todos los meses",
+    "detalle": "Diego (18/11): en FC el colegio (Luraghi, ~$4,4 M) y la escuelita (~$3,6 M) se facturan una vez por mes y la proyección no los esperaba. Ahora un cliente que en 3 de los últimos 4 meses facturó entre 2 % y 15 % del mes (facturas ≥ 0,5 %) se proyecta aparte: no cuenta para el ritmo diario y se suma lo que facturó el mes pasado si todavía no está. Backtest FC (60 cortes, sep-25 a oct-26): error 6,9 % → 5,0 %. Noviembre FC: $88,3 M → $96,0 M. El tooltip lista las facturas que faltan. Consulta: 7 ms.",
+    "modulo": "resultados",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 204
+  },
+  {
+    "clave": "2026-11-18-claude-02",
+    "tipo": "cambio",
+    "titulo": "Proyección de ventas: sumar las facturas grandes que se repiten todos los meses",
+    "nota": "Por PDV y con temporada (Diego 18/11): los meses en que se espera cada cliente los sugiere Lazarillo con lo que facturó el año pasado (FC Principal: colegio sin ene/feb, escuelita sin ene/nov) y se corrigen en «Facturas que se repiten» desde el tooltip de la proyección (prender/apagar meses, monto fijo, agregar o sacar clientes). Queda en Notificaciones. Migración 148."
+  },
+  {
+    "clave": "2026-11-18-mv-109-gen27",
+    "tipo": "cambio",
+    "id": 109,
+    "nota": "Mairene + Claude 18/11: las unidades «Todo» de Comercio (9–15/11) no daban con MaxiRest. Ventas exactas, pero salidas de stock 356 en Lazarillo contra 529 en Maxi (Comida de Personal 225/296, PROMEDON 76/153, Evento/Cena 26/45). Causa: gen27.py deduplicaba (remito, código) quedándose con el primer renglón, y en Comida de Personal el mismo artículo va en varios renglones del mismo remito (uno por empleado). Cambio: ahora SUMA cantidad e importe de los renglones repetidos en la primera fila (sigue una fila por remito y código, mismo formato). Como cada carga reemplaza el año, se corrige para atrás en la próxima corrida de cada PC. Diego: si algo necesita el 27 idéntico al de MaxiRest, avisá y lo volvemos atrás. Las PC que leen del Drive necesitan el mismo cambio allá. Diagnóstico: node db/scripts/diag-unidades-semana.js <negocio> <desde> <hasta> [palabras].\"\n  },\n  {\n    \"clave\": \"2026-11-19-claude-01\",\n    \"tipo\": \"tarea\",\n    \"titulo\": \"Gastos en dólares que se debitan en pesos (alquiler)\",\n    \"detalle\": \"Diego (19/11): algunos gastos se pactan en US$ y se debitan en pesos, con un dólar de referencia (le pasa con el alquiler). Propuesta: en la carga, importe en $ o US$; si es US$, se carga el dólar de referencia (sugerido según la fecha, editable) y al panel va el equivalente en pesos. El proveedor recuerda que factura en US$ y qué dólar usa. Si al pagar se debita otro importe, la diferencia queda como diferencia de cambio. Falta que Diego elija qué dólar sugerir.",
+    "modulo": "compras",
+    "prioridad": "normal",
+    "estado": "pendiente"
+  },
+  {
+    "clave": "2026-11-19-claude-02",
+    "tipo": "tarea",
+    "titulo": "Aprobaciones: la marca de un insumo hecha desde una receta tiene que llevar a esa receta",
+    "detalle": "Diego (19/11): marcó CHEDDAR PASTA ELABORADO a revisión desde la receta de Brioche Ribswich y en Aprobaciones aparece la receta del cheddar (receta nueva), no la de Ribswich. La marca es sobre cómo se usa el insumo en el artículo, no sobre su elaboración. Causa: enviarRevision (RecetaModal) manda {tipo:'insumo', id} y se pierde la receta de origen (propuesta #80 sin article_id). Propuesta: la tarjeta es de la receta de origen, con el insumo marcado adentro (cantidad, en cuántas recetas se usa, link a su elaboración); acciones Abrir receta y corregir / Reasignar / Finalizar revisión; corregir títulos «receta nueva» y «Tu comentario». Además Diego preguntó por qué la única acción es Finalizar revisión. HECHO 19/11 (Diego dio OK): la marca de ingredientes desde una receta queda sobre esa receta (payload_after.revisar), la bandeja muestra la receta de origen con el insumo adentro (cantidad, en cuántas recetas se usa, Ver su receta) y acciones Abrir receta y corregir / Reasignar (POST /:id/asignar) / Finalizar revisión con nota; avisos a la campana al marcar, reasignar y finalizar; el modal de receta resalta el ingrediente. FALLA arreglada: abrir una receta marcada tachaba todos los ingredientes. La marca #80 pasó a Brioche Ribswich (migración 150).",
+    "modulo": "recetas",
+    "prioridad": "alta",
+    "estado": "hecha",
+    "business_id": 147
+  },
+  {
+    "clave": "2026-11-19-claude-03",
+    "tipo": "manual_seccion",
+    "capitulo": "articulos",
+    "seccion": "codigo-y-nombre",
+    "buscar": "editás los datos del artículo (nombre, precio, rubro).",
+    "reemplazar": "editás los datos del artículo (nombre, precio, rubro). En un artículo creado a mano cargás su **Cód. del POS**: si ese artículo ya está en tu punto de venta se une enseguida y sus ventas cuentan; si no, se une cuando llegue. La ficha muestra los **precios por lista** con el nuevo precio, si escribiste uno."
+  },
+  {
+    "clave": "2026-11-19-claude-04",
+    "tipo": "manual_seccion",
+    "capitulo": "crear-un-articulo",
+    "seccion": "los-datos",
+    "buscar": "Sin código, el artículo no se une con las ventas que lleguen de tu punto de venta.",
+    "reemplazar": "Sin código, el artículo no se une con las ventas que lleguen de tu punto de venta; lo podés cargar después en **Cód. del POS**, editando el artículo."
+  },
+  {
+    "clave": "2026-11-19-claude-05",
+    "tipo": "manual_seccion",
+    "capitulo": "articulos",
+    "seccion": "nuevo-precio",
+    "buscar": "En el título elegís a qué **lista de precios** va.",
+    "reemplazar": "En el título elegís a qué **lista de precios** va. La receta y la ficha del artículo ya calculan con el nuevo precio, en todas las listas."
+  },
+  {
+    "clave": "2026-11-19-claude-06",
+    "tipo": "tarea",
+    "titulo": "Ficha y receta del artículo: tomar el nuevo precio en todas las listas + código del POS en artículos a mano",
+    "detalle": "Diego (19/11): al abrir un artículo con nuevo precio seguía el viejo en todas las listas (Brioche Ribswich: 25.600/23.040/20.480 con nuevo 27.500), y a los artículos creados a mano les faltaba el código del POS para vincular sus ventas. HECHO: la receta (front #404) y la ficha calculan con el nuevo precio (27.500/24.750/22.000). La ficha de un artículo a mano tiene «Cód. del POS»: al guardar se vincula enseguida si ese código ya llegó del POS (pasa la receta, sus ventas cuentan) o cuando llegue; deja aviso en la campana. Manual: Artículos › Código y nombre, Nuevo precio; Crear un artículo › Los datos.",
+    "modulo": "recetas",
+    "prioridad": "alta",
+    "estado": "hecha",
+    "business_id": 147
+  },
+  {
+    "clave": "2026-11-19-conc-01",
+    "tipo": "cambio",
+    "id": 33,
+    "nota": "19/11 medido en Comercio (Núñez) con un año traído: GET /conciliacion devuelve 22 MB sin comprimir (8 s desde el servidor; en una conexión hogareña bastante más) y la pantalla tarda ~18 s en aparecer. Front #412 sacó ~100 s de CPU del motor. Falta: comprimir las respuestas (gzip en el back) y pedir solo el período en vez de todas las filas."
+  },
+  {
+    "clave": "2026-11-19-claude-07",
+    "tipo": "tarea",
+    "titulo": "Aprobaciones: «Para quién» tiene que mostrar todo el staff del PDV",
+    "detalle": "Diego (19/11) desde la cuenta admin Front Desk Bar en Container Bar: al marcar/reasignar una revisión solo aparecía «Admin y dueño», no Cocina ni Barra. Causa: el selector usaba /team/members, que a un admin le muestra solo la gente que invitó él (regla de Mi equipo). [stated] Diego: «tiene que mostrar todo el staff del PDV». HECHO: GET /receta-proposals/revisores (todo el staff del negocio y de su organización, con sector; 0,3 ms) y SelectorRevisor lo usa (marcar desde la receta, Marcar varias y Reasignar). Mi equipo no cambia.",
+    "modulo": "recetas",
+    "prioridad": "alta",
+    "estado": "hecha",
+    "business_id": 147
+  },
+  {
+    "clave": "2026-11-19-claude-ccper-1",
+    "tipo": "tarea",
+    "titulo": "Conciliación: período en el modal de cuenta corriente",
+    "detalle": "Pedido de Diego (19/11): el modal de Cuenta corriente tiene que filtrar por período (este mes, mes anterior, este año o personalizado por fechas). HECHO front #416: barra Período (Todo · Este mes · Mes anterior · Este año · Personalizado); Facturado y Cobrado del período, Saldo acumulado al cierre del período; Compras y Cobranzas solo del período (el estado de cada compra se sigue calculando con toda la historia). Abre en Todo.",
+    "modulo": "administracion",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
+  },
+  {
+    "clave": "2026-11-19-claude-ccper-2",
+    "tipo": "tarea",
+    "titulo": "FALLA: modal de cuenta corriente en celular",
+    "detalle": "Visto 19/11 al probar #416: a 390 px el modal de Cuenta corriente (Conciliación) se sale de la pantalla: la columna Cobranzas queda cortada, los 3 KPIs no entran y los chips de período miden 30 px (mínimo 44 en celu). Ya pasaba antes del cambio. Esperado: pantalla completa, KPIs apilados, Compras y Cobranzas como pestañas o una debajo de la otra, acciones de 44 px.",
+    "modulo": "celular",
+    "prioridad": "normal",
+    "estado": "pendiente",
+    "business_id": null
+  },
+  {
+    "clave": "2026-11-19-art-pest-01",
+    "tipo": "manual_seccion",
+    "capitulo": "articulos",
+    "seccion": "codigo-y-nombre",
+    "buscar": "Tocando el **código** editás los datos del artículo (nombre, precio, rubro).",
+    "reemplazar": "Cada artículo se abre en un modal con dos pestañas, como los insumos: **Ficha** (nombre, precio, rubro, código del POS) y **Receta**. Tocando el **código** se abre en la Ficha; con ‹ › pasás al artículo siguiente sin salir de la pestaña."
+  },
+  {
+    "clave": "2026-11-19-art-pest-02",
+    "tipo": "manual_seccion",
+    "capitulo": "acciones-de-un-articulo",
+    "seccion": "el-menu",
+    "buscar": "- **Editar artículo**: nombre, precio, rubro o código.",
+    "reemplazar": "- **Editar artículo**: abre la pestaña **Ficha** del artículo (nombre, precio, rubro o código)."
+  },
+  {
+    "clave": "2026-11-19-art-pest-03",
+    "tipo": "tarea",
+    "titulo": "Modal del artículo con pestañas FICHA / RECETA (como insumos)",
+    "detalle": "Diego (19/11): «similar a insumos, agregá las pestañas para navegar artículos». HECHO: el modal del artículo tiene FICHA y RECETA arriba a la derecha. Código de la tabla y ⋮ › Editar artículo abren en FICHA; el nombre, en RECETA; ‹ › mantiene la pestaña. La ficha guarda con su botón; si hay cambios sin guardar, pregunta antes de cambiar de pestaña, de artículo o cerrar. En celular las pestañas bajan a su renglón. Pendiente aparte: la Receta en celular corta la columna Observaciones (ya pasaba).",
+    "modulo": "recetas",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
   }
 ]
