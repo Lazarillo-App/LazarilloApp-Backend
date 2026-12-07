@@ -402,6 +402,7 @@ exports.obtenerArticulo = async (req, res, next) => {
       const { rows } = await pool.query(
         `SELECT id, name AS nombre, rubro, subrubro, price AS precio, codigo,
                 nombre_original, NULLIF(TRIM(props->>'codigo_externo'), '') AS codigo_pos,
+                (props->>'nombre_del_pos')::boolean AS nombre_del_pos,
                 NULLIF(TRIM(props->>'descripc'), '') AS descripcion_original,
                 NULLIF(TRIM(props->>'descripcion'), '') AS descripcion_propia
            FROM app_articles WHERE id = $1 AND business_id = $2`,
