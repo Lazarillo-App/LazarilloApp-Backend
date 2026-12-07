@@ -1,0 +1,16 @@
+[
+ {
+  "clave": "2026-12-04-guia-drive",
+  "tipo": "guia_parche",
+  "buscar": "· Cualquier otro texto que Diego tenga que pegar se le pasa en el chat, en un\n  bloque listo para copiar, nunca como archivo.\n",
+  "reemplazar": "· Cualquier otro texto que Diego tenga que pegar se le pasa en el chat, en un\n  bloque listo para copiar, nunca como archivo.\n\nTodo queda en el Drive (Diego 04/12/2026): lo que se arma fuera del repo\n—mockups, PDF, HTML, capturas, análisis, informes, propuestas— se guarda\nSIEMPRE en el Drive de lazarillogestion@gmail.com, en Lazarillo › Desarrollo ›\n<módulo o tema> (carpeta Desarrollo: 1oLAgtv0mVJjHoKc9ELZKsqIvKh8ARTGI), en el\nmismo turno en que se entrega.\n· Nombre con la fecha adelante: «2026-12-04 - nombre.ext». Nunca se pisa\n  una versión anterior.\n· Nunca queda solo en el chat, en el contenedor ni en Descargas de una PC:\n  si no está en el Drive, se pierde.\n· En el área de memoria del tema se anota el nombre del archivo y el link.\n· Al buscar algo que «ya está armado», el Drive (Desarrollo) se revisa junto\n  con la memoria y el repo, antes de preguntarle a Diego.\n"
+ },
+ {
+  "clave": "2026-12-04-presupuestador-01",
+  "tipo": "tarea",
+  "titulo": "Presupuestador: sector propio bajo Recetas",
+  "modulo": "recetas",
+  "prioridad": "alta",
+  "detalle": "Diego 04/12: el Presupuestador (aumentos por mes de los productos elegidos, para pasarle a clientes) va como sector propio bajo Recetas, aparte de Promociones. Se diseñó en sep-2026 (mockups + PDF «Lazarillo_Presupuestador_y_Canasta_mockups.pdf» + HTML), pero no está en el repo, ni en el Drive, ni en los documentos del proyecto: puede estar en el chat donde se trabajó o en Descargas de alguna PC. Al encontrarlo, guardarlo en Drive › Desarrollo › presupuestador y portarlo a la app. Decisiones en memoria canasta-y-presupuestador."
+ }
+]

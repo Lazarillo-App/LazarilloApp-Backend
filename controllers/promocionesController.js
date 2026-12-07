@@ -56,12 +56,13 @@ async function resolveArticuloInfo(client, storageBizId, artId) {
 }
 
 // Costo del artículo = costo de SU receta (costo_total ÷ porciones), como el modal (calcCosto.js).
-// Sin receta → 0. Nunca el precio de venta (Diego 11/11/2026).
+// Sin receta → 0. Nunca el precio de venta (Diego 11/11/2026). Un componente que es otra promo vale el
+// costo de esa promo (Diego 04/12/2026: antes quedaba en $ 0).
 async function costoRecetaArticulo(client, bizId, artId) {
   const { rows } = await client.query(
     `SELECT costo_total / NULLIF(porciones, 0) AS costo
        FROM recetas
-      WHERE article_id = $1 AND active = TRUE AND es_promo IS NOT TRUE
+      WHERE article_id = $1 AND active = TRUE
         AND (business_id = $2 OR business_id IN (
               SELECT b2.id FROM app_businesses b1 JOIN app_businesses b2 ON b2.organization_id = b1.organization_id
                WHERE b1.id = $2))

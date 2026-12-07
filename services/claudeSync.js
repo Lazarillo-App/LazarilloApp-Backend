@@ -18,6 +18,10 @@
 //   { clave, tipo: 'guia_parche', buscar, reemplazar }
 //      → cambia un pedazo de la Guía vigente (buscar tiene que aparecer UNA vez): así no hay que
 //        reescribir las 20 mil letras para sumar una regla (17/11/2026).
+//   { clave, tipo: 'funciones_ocultas', agregar?: [ids], quitar?: [ids] }
+//      → toca el default de «Funciones por negocio» (modulos_ocultos, alcance global). Es lo que usa
+//        la regla «lo que no está terminado sube igual, pero oculto» (04/12/2026): se agrega la
+//        función al default y la ven solo los super usuarios hasta que alguno la habilite.
 //   { clave, tipo: 'cloudinary_uso' }
 //      → solo lectura (01/12/2026): guarda en claude_sync.resultado el plan y el consumo de la cuenta
 //        de Cloudinary del servidor (créditos, almacenamiento, ancho de banda), para decidir sin
@@ -88,6 +92,14 @@ async function aplicar(e) {
     const texto = rows[0]?.texto || '';
     if (!e.buscar || texto.split(e.buscar).length !== 2) return { error: 'buscar_no_unico' };
     return tablero.guardarGuia(texto.replace(e.buscar, () => e.reemplazar ?? ''), CLAUDE_USER_ID);
+  }
+  if (e.tipo === 'funciones_ocultas') {
+    const ajustes = require('./ajustesService');
+    const { global: actual } = await ajustes.funciones();
+    const quitar = new Set((e.quitar || []).map(String));
+    const lista = [...new Set([...actual.filter((x) => !quitar.has(String(x))), ...(e.agregar || []).map(String)])];
+    const out = await ajustes.guardarFunciones(null, lista, CLAUDE_USER_ID);
+    return out.error ? out : { ok: true, ocultos: out.ocultos };
   }
   if (e.tipo === 'cloudinary_uso') {
     const cld = require('../config/cloudinary');

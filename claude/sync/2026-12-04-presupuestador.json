@@ -1,0 +1,14 @@
+[
+  {
+    "clave": "2026-12-04-presupuestador-oculto",
+    "tipo": "funciones_ocultas",
+    "agregar": ["presupuestador"]
+  },
+  {
+    "clave": "2026-12-04-presupuestador-187",
+    "tipo": "cambio",
+    "id": 187,
+    "estado": "en_curso",
+    "nota": "04/12: encontrados los mockups de sep-2026 (estaban en el chat donde se diseñó) y subidos al Drive: Desarrollo › presupuestador y › canasta, con un doc de ESTADO en cada una. Primera etapa en marcha: la tabla de proyección a 6 meses sobre agrupación/rubro, con índice de precios e índice de costos separados (canasta propia, IPC INDEC o a mano). La exportación a PDF queda ubicada con el botón «Próximo» para la segunda etapa. Sube oculta: solo la ven los super usuarios hasta habilitarla en Panel super › Funciones por negocio."
+  }
+]

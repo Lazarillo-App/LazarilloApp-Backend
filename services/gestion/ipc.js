@@ -51,4 +51,17 @@ async function nivelesIpc() {
   return { disponible: true, nivel, desde: filas[0].mes, hasta: filas[filas.length - 1].mes };
 }
 
-module.exports = { nivelesIpc };
+/**
+ * Variación mensual del IPC de los últimos n meses, para proyectar precios (Presupuestador).
+ * Reusa nivelesIpc para que el refresco de la fuente sea el mismo (y no se pida dos veces).
+ * { disponible:false } si todavía no hay nada guardado.
+ */
+async function variacionesIpc(n = 12) {
+  const niv = await nivelesIpc();
+  if (!niv.disponible) return { disponible: false };
+  const filas = await leer();
+  const meses = filas.slice(-Math.max(1, n)).map((f) => ({ mes: f.mes, v: f.v / 100 }));
+  return { disponible: true, hasta: niv.hasta, meses };
+}
+
+module.exports = { nivelesIpc, variacionesIpc };

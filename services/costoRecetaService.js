@@ -19,7 +19,7 @@ const { factorConversion, canonicalUnit } = require('./unidades');
  * @param {number} recetaId
  * @param {object} db  client de una transacción, o pool si es standalone
  */
-async function recalcularCostoReceta(recetaId, db = pool) {
+async function recalcularCostoReceta(recetaId, db = pool, nivel = 0) {
   // 1. costo_total = SUM(cantidad × costo_unitario) de los items
   const { rows: recRows } = await db.query(
     `SELECT id, porciones, rendimiento_unidad, rendimiento_peso, unidad_peso, servicio
@@ -99,10 +99,12 @@ async function recalcularCostoReceta(recetaId, db = pool) {
       Number(costoTotalConMerma.toFixed(4)),
     ]
   );
-  // Si es la receta de un ARTÍCULO (no promo), las promos que lo usan como componente
-  // toman su nuevo costo (antes quedaban congeladas con el valor de cuando se armaron).
-  if (upd[0] && upd[0].article_id && !upd[0].es_promo) {
-    try { await actualizarComponentesDePromos({ articleId: Number(upd[0].article_id) }, db); }
+  // Si es la receta de un ARTÍCULO, las promos que lo usan como componente toman su nuevo costo
+  // (antes quedaban congeladas con el valor de cuando se armaron). También si es una PROMO: hay promos
+  // armadas con otras promos (Diego 04/12/2026: «H. doble kids (bd)» lleva «Menu doblekids por persona»,
+  // que es promo, y quedaba en $ 0). El nivel corta una cadena circular.
+  if (upd[0] && upd[0].article_id && nivel < 5) {
+    try { await actualizarComponentesDePromos({ articleId: Number(upd[0].article_id) }, db, nivel + 1); }
     catch (e) { console.warn('[recalcularCostoReceta] promos del artículo', upd[0].article_id, e.message); }
   }
   return upd[0] ? { ...upd[0], _unidad_costo_unitario: unidadCostoUnitario } : null;
@@ -118,7 +120,7 @@ async function recalcularCostoReceta(recetaId, db = pool) {
  * Después recalcula el total de cada promo tocada.
  * @param {{articleId?: number, businessId?: number}} filtro  sin filtro = todas las promos
  */
-async function actualizarComponentesDePromos(filtro = {}, db = pool) {
+async function actualizarComponentesDePromos(filtro = {}, db = pool, nivel = 0) {
   const params = [];
   let where = 'r.active = TRUE AND r.es_promo = TRUE AND ri.article_ref_id IS NOT NULL';
   if (filtro.articleId) { params.push(Number(filtro.articleId)); where += ` AND ri.article_ref_id = $${params.length}`; }
@@ -130,7 +132,7 @@ async function actualizarComponentesDePromos(filtro = {}, db = pool) {
                 SELECT c.costo_total / NULLIF(c.porciones, 0)
                   FROM recetas c
                  WHERE c.article_id = ri.article_ref_id AND c.active = TRUE
-                   AND c.es_promo IS NOT TRUE
+                   AND c.id <> r.id
                    AND (c.business_id = r.business_id OR c.business_id IN (SELECT b2.id FROM app_businesses b1 JOIN app_businesses b2 ON b2.organization_id = b1.organization_id WHERE b1.id = r.business_id))
                  ORDER BY (c.business_id = r.business_id) DESC, c.updated_at DESC
                  LIMIT 1), 0) AS costo
@@ -145,7 +147,7 @@ async function actualizarComponentesDePromos(filtro = {}, db = pool) {
     params
   );
   const promos = [...new Set(rows.map((x) => Number(x.receta_id)))];
-  for (const id of promos) await recalcularCostoReceta(id, db);
+  for (const id of promos) await recalcularCostoReceta(id, db, nivel);
   return { items: rows.length, promos: promos.length };
 }
 

@@ -1,0 +1,46 @@
+[
+  {
+    "clave": "2026-12-04-manual-presupuestador",
+    "tipo": "manual_capitulo",
+    "id": "presupuestador",
+    "grupo": "Recetas",
+    "titulo": "Presupuestador",
+    "resumen": "El precio de cada artículo proyectado 6 meses, para cotizar eventos y pasarle precios a un cliente con anticipación. Con tu propia inflación, no la del INDEC.",
+    "guia_id": "presupuestador",
+    "orden": 65,
+    "secciones": [
+      {
+        "id": "para-que-sirve",
+        "titulo": "Para qué sirve",
+        "pie": "",
+        "tip": "",
+        "imagen": "",
+        "texto": "El **Presupuestador** toma el precio que tenés hoy y lo proyecta **6 meses hacia adelante**. Sirve para dos cosas de todos los días: cotizar un evento de marzo sin quedar corto, y pasarle a un cliente una lista con los precios de los meses que vienen.\\n\\nEl problema que resuelve: cuando cotizás un evento a cuatro meses con el precio de hoy, entre que firmás y servís, el costo te subió. El Presupuestador te muestra con qué precio deberías estar cotizando."
+      },
+      {
+        "id": "los-dos-indices",
+        "titulo": "Los dos índices",
+        "pie": "",
+        "tip": "",
+        "imagen": "",
+        "texto": "Arriba hay **dos** selectores, y ahí está lo que hace distinto a esto de una calculadora de inflación cualquiera:\\n\\n· **Índice de precios** — con cuánto suben tus **precios de venta** cada mes.\\n· **Índice de costos** — con cuánto suben tus **costos**.\\n\\nEn los dos podés elegir **Tu canasta** (tu inflación real, la que Lazarillo mide con tus propias compras, sueldos, servicios y alquiler), el **IPC del INDEC**, o escribir el porcentaje **a mano**.\\n\\nSi elegís el mismo índice en los dos, el costo % queda clavado y no dice nada; por eso en ese caso no se muestra."
+      },
+      {
+        "id": "el-costo-proyectado",
+        "titulo": "El costo % proyectado",
+        "pie": "",
+        "tip": "",
+        "imagen": "",
+        "texto": "Cuando el índice de costos es **distinto** al de precios, debajo de cada precio aparece el **costo % proyectado** de ese mes: cuánto te va a costar ese artículo sobre el precio que vas a cobrar.\\n\\nVa en **verde** mientras esté dentro del costo objetivo del artículo y en **rojo** cuando se pase. Y la fila se pinta de **ámbar** si en algún mes proyectado se pasa del objetivo: esos son los que conviene mirar antes de cerrar una cotización larga."
+      },
+      {
+        "id": "redondeo-y-exportar",
+        "titulo": "El redondeo y la exportación",
+        "pie": "",
+        "tip": "",
+        "imagen": "",
+        "texto": "Los precios salen **redondeados hacia arriba** al paso que tengas en Configuración (por ejemplo, a $500). Es a propósito: es un precio a futuro que no vas a poder corregir, igual que el sugerido de Artículos.\\n\\nLa cuenta se compone siempre sobre el precio **exacto** y recién se redondea cada columna. Si se compusiera sobre el redondeado, a seis meses se acumularía una diferencia de varios cientos de pesos.\\n\\n**Exportar el PDF** del menú con los precios del mes elegido está en camino: el botón ya está en su lugar, marcado como «Próximo»."
+      }
+    ]
+  }
+]
