@@ -31,7 +31,7 @@ const pool = require('../config/db');
 
 function normKey(s) {
   return String(s || '')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '') // saca tildes/diacríticos
+    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '') // saca tildes/diacríticos
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
