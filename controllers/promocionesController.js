@@ -155,7 +155,7 @@ exports.crearPromocion = async (req, res, next) => {
 
     // 5. Generar ID negativo global + SKU
     const { rows: minRows } = await client.query(
-      `SELECT COALESCE(MIN(id), 0) - 1 AS next_id FROM app_articles WHERE id < 0`
+      `SELECT LEAST(COALESCE((SELECT MIN(id) FROM app_articles WHERE id < 0), 0), COALESCE((SELECT MIN(articulo_id) FROM maxi_articles WHERE articulo_id < 0), 0), COALESCE((SELECT MIN(manual_id_old) FROM manual_reconciliations), 0)) - 1 AS next_id /* nunca reusar un id ya vinculado y borrado */`
     );
     const newId = Math.min(minRows[0].next_id, -1);
     const sku = `L${String(Math.abs(newId)).padStart(3, '0')}`;
