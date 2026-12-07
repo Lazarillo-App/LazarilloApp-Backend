@@ -1,0 +1,26 @@
+[
+  {
+    "clave": "2026-12-07-manual-menu-marcar",
+    "tipo": "manual_seccion",
+    "capitulo": "acciones-de-un-articulo",
+    "seccion": "el-menu",
+    "buscar": "- **Mover a otro rubro**: la categoría de la carta.",
+    "reemplazar": "- **Marcar para revisión**: le dejás una nota a quien revisa la receta (y elegís a quién); le llega el aviso. Es lo mismo que **Marcar** dentro de la receta, para el artículo entero.\n- **Mover a otro rubro**: la categoría de la carta."
+  },
+  {
+    "clave": "2026-12-07-manual-encabezado-copiar",
+    "tipo": "manual_seccion",
+    "capitulo": "receta-de-un-articulo",
+    "seccion": "el-encabezado",
+    "buscar": "- **Lupa**: abrís otro artículo sin cerrar el modal.",
+    "reemplazar": "- **Copiar** (al lado del código): copia el código, el nombre y el link del artículo o del insumo. Quien abre el link llega directo acá.\n- **Lupa**: abrís otro artículo sin cerrar el modal."
+  },
+  {
+    "clave": "2026-12-07-manual-codigo-link",
+    "tipo": "manual_seccion",
+    "capitulo": "articulos",
+    "seccion": "codigo-y-nombre",
+    "buscar": "Tocando el **nombre** abrís su **receta**: ingredientes, costo, foto y paso a paso.",
+    "reemplazar": "Tocando el **nombre** abrís su **receta**: ingredientes, costo, foto y paso a paso.\n\nCada artículo tiene su **link propio** (lazarillo.com.ar/a/…), y cada insumo también (/i/…). Al abrirlo te cambia al negocio si hace falta y te lleva directo. Lo copiás con el botón de copiar de la ficha o de cada resultado del buscador, junto con el código y el nombre. En el buscador el código se encuentra con o sin guion (L-1302 o L1302). Cuando unís un artículo creado a mano con el del POS, el del POS se queda con el nombre y el rubro que cargaste en Lazarillo; «Nombre original» muestra cómo se llama en el POS."
+  }
+]
