@@ -216,6 +216,22 @@ async function applyReconciliation(client, bizId, manualId, maxiId) {
     );
   }
 
+  // 6c) El del POS toma el nombre, rubro y subrubro que se cargaron en Lazarillo (Diego 07/12/2026:
+  //     «el 1565 tuvo que quedar donde estaba el L-1284»; el POS lo traía «briche ribswich» y con el
+  //     rubro en mayúsculas, y salía en otro grupo). El kit no los pisa: respeta lo editado acá
+  //     (compara contra nombre_maxi, categoria_maxi y subrubro_maxi).
+  await client.query(
+    `UPDATE maxi_articles p
+        SET nombre    = COALESCE(NULLIF(btrim(m.nombre), ''), p.nombre),
+            categoria = COALESCE(NULLIF(btrim(m.categoria), ''), p.categoria),
+            subrubro  = COALESCE(NULLIF(btrim(m.subrubro), ''), p.subrubro),
+            updated_at = NOW()
+       FROM maxi_articles m
+      WHERE p.business_id = $1 AND p.articulo_id = $3
+        AND m.business_id = $1 AND m.articulo_id = $2`,
+    [bizId, manualId, maxiId]
+  );
+
   // 7) Borrar el manual de maxi_articles y app_articles
   //    (el posID ya existe en ambas, traído por el sync de Maxi)
   await client.query(
