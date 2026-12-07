@@ -313,4 +313,16 @@ A.usoQuitar = avisoAbm({
   } : null),
 });
 
+// Recetas discontinuadas desde la pestaña Uso del insumo (Diego 07/12/2026): un solo aviso con la cantidad.
+A.usoDiscontinuar = avisoAbm({
+  armar: async (req, b) => (b.discontinuadas ? {
+    type: 'discontinue',
+    title: b.discontinuadas === 1
+      ? `Discontinuado: ${b.nombres?.[0] || 'una receta'}`
+      : `${cant(b.discontinuadas, 'receta discontinuada', 'recetas discontinuadas')} (usan ${await nomIns(req.params.id)})`,
+    message: (b.nombres || []).slice(0, 8).join(', ') + ((b.nombres || []).length > 8 ? '…' : ''),
+    metadata: { ids: [Number(req.params.id)] },
+  } : null),
+});
+
 module.exports = A;
