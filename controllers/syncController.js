@@ -657,6 +657,37 @@ async function getOrgArticleContext(bizId, pool) {
   return { principalId, assignedIds, orgId: biz.organization_id };
 }
 
+/**
+ * GET /businesses/:id/nuevos — «Nuevos» de Artículos e Insumos (Diego 07/12/2026): los últimos dados de
+ * alta, sin la carga inicial. Un día con 50 altas o más es una carga masiva (la primera sincronización
+ * con el POS o una importación), no algo nuevo: esos días no cuentan. Devuelve 40 de cada uno, del más
+ * nuevo al más viejo; la app se queda con los primeros 10 que ve (sin discontinuados ni de otro local).
+ */
+const NUEVOS_DIA_MASIVO = 50;
+const sqlNuevos = (tabla, col) => `
+  WITH a AS (SELECT ${col} AS id, created_at FROM ${tabla} WHERE business_id = $1 AND created_at IS NOT NULL),
+  masivos AS (SELECT created_at::date AS d FROM a GROUP BY 1 HAVING count(*) >= ${NUEVOS_DIA_MASIVO})
+  SELECT id, created_at AS alta FROM a
+   WHERE created_at::date NOT IN (SELECT d FROM masivos)
+   ORDER BY created_at DESC, id DESC
+   LIMIT 40`;
+exports.listNuevos = async (req, res) => {
+  const biz = req.business;
+  if (!biz?.id) return res.status(400).json({ error: 'no_active_business' });
+  try {
+    const { principalId } = await getOrgArticleContext(biz.id, pool);
+    const [arts, ins] = await Promise.all([
+      pool.query(sqlNuevos('public.maxi_articles', 'articulo_id'), [principalId]),
+      pool.query(sqlNuevos('public.insumos', 'id'), [biz.id]),
+    ]);
+    const fila = (r) => ({ id: Number(r.id), alta: r.alta });
+    res.json({ articulos: arts.rows.map(fila), insumos: ins.rows.map(fila) });
+  } catch (e) {
+    console.error('listNuevos error:', e);
+    res.status(500).json({ error: 'nuevos_error' });
+  }
+};
+
 exports.listArticlesTreeFromDB = async (req, res) => {
   const biz = req.business;
   if (!biz?.id) return res.status(400).json({ error: 'no_active_business' });
