@@ -2,7 +2,7 @@
 // Logos de la banda «Ya lo usan» de la landing (Diego 07/12/2026).
 // - Todo negocio que carga su logo aparece solo en el Panel super › «Logos de la home», como pendiente.
 // - Diego lo aprueba u oculta ahí; en producción la landing muestra solo los aprobados.
-// - El backend de testing tiene LANDING_LOGOS_TODOS=1 y muestra todos los que tienen logo.
+// - El backend de testing tiene LANDING_LOGOS_TODOS=1 y muestra todos los que tienen logo, menos los ocultos.
 // - El logo se pasa a un solo tono gris con transformaciones de Cloudinary (sin costo extra).
 // - Un negocio pausado (paused_at) sale solo de la landing.
 'use strict';
@@ -45,7 +45,7 @@ async function listarPublico() {
       ORDER BY b.id`);
   const filas = rows.map(fila);
   const logos = filas
-    .filter((f) => f.logo && !f.pausado && (todos || f.estado === 'aprobado'))
+    .filter((f) => f.logo && !f.pausado && f.estado !== 'oculto' && (todos || f.estado === 'aprobado'))
     .map((f) => ({ id: f.id, nombre: f.nombre, logo: f.logo_gris }));
   // Los logos fijos de la landing se esconden si su negocio quedó pausado u oculto.
   const ocultos = filas.filter((f) => f.pausado || f.estado === 'oculto').map((f) => f.id);
