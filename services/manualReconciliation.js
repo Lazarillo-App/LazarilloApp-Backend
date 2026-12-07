@@ -220,9 +220,15 @@ async function applyReconciliation(client, bizId, manualId, maxiId) {
   //     «el 1565 tuvo que quedar donde estaba el L-1284»; el POS lo traía «briche ribswich» y con el
   //     rubro en mayúsculas, y salía en otro grupo). El kit no los pisa: respeta lo editado acá
   //     (compara contra nombre_maxi, categoria_maxi y subrubro_maxi).
+  //     Salvo que al cargar el código se haya elegido el nombre del POS (props.nombre_del_pos,
+  //     Diego 07/12/2026: muchas veces se crea en Lazarillo con un nombre para costear y en el POS
+  //     se da de alta con el definitivo).
   await client.query(
     `UPDATE maxi_articles p
-        SET nombre    = COALESCE(NULLIF(btrim(m.nombre), ''), p.nombre),
+        SET nombre    = CASE WHEN (SELECT (aa.props->>'nombre_del_pos')::boolean FROM app_articles aa
+                                    WHERE aa.id = $2 AND aa.business_id = $1) IS TRUE
+                             THEN p.nombre
+                             ELSE COALESCE(NULLIF(btrim(m.nombre), ''), p.nombre) END,
             categoria = COALESCE(NULLIF(btrim(m.categoria), ''), p.categoria),
             subrubro  = COALESCE(NULLIF(btrim(m.subrubro), ''), p.subrubro),
             updated_at = NOW()
