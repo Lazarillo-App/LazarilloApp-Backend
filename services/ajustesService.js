@@ -18,7 +18,7 @@ const CATALOGO = [
   {
     clave: 'modulos_ocultos', tipo: 'lista',
     titulo: 'Módulos ocultos',
-    descripcion: 'Áreas o funciones que no se muestran (menú de módulos, Inicio y la ruta). Áreas: operacion, rentabilidad, administracion. Funciones: tableros, rrhh, resultados, recetas, presupuestador, stock, compras, conciliacion, movimientos-bancarios, clientes. Se gestiona en «Funciones por negocio». Los negocios cuyo dueño es super usuario ven todo.',
+    descripcion: 'Áreas o funciones que no se muestran (menú de módulos, Inicio y la ruta). Áreas: operacion, rrhh, rentabilidad, administracion. Funciones: tableros, produccion, mantenimiento, rrhh-cronogramas, rrhh-nomina, rrhh-liquidacion, rrhh-fichaje, resultados, recetas, presupuestador, stock, compras, conciliacion, movimientos-bancarios, clientes. Se gestiona en «Funciones por negocio». Los negocios cuyo dueño es super usuario ven todo.',
   },
   {
     clave: 'logo_google_imagenes', tipo: 'bool',
@@ -62,8 +62,13 @@ async function efectivos(userId, businessId) {
 // ── Funciones por negocio (Diego 17/11/2026) ──
 // Qué áreas y funciones ve cada negocio: la clave modulos_ocultos (lista de ids) a nivel global
 // (el default de todos) o por negocio (pisa el default entero).
-const IDS_FUNCIONES = ['operacion', 'rentabilidad', 'administracion', 'tableros', 'rrhh', 'resultados',
-  'recetas', 'presupuestador', 'stock', 'compras', 'conciliacion', 'movimientos-bancarios', 'clientes'];
+const IDS_FUNCIONES = [
+  'operacion', 'rrhh', 'rentabilidad', 'administracion',
+  'tableros', 'produccion', 'mantenimiento',
+  'rrhh-cronogramas', 'rrhh-nomina', 'rrhh-liquidacion', 'rrhh-fichaje',
+  'resultados', 'recetas', 'presupuestador', 'stock', 'compras',
+  'conciliacion', 'movimientos-bancarios', 'clientes',
+];
 
 async function funciones() {
   const { rows: negocios } = await pool.query(
