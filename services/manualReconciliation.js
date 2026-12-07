@@ -31,7 +31,7 @@ const pool = require('../config/db');
 
 function normKey(s) {
   return String(s || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // saca tildes/diacríticos
+    .normalize('NFD').replace(/[̀-ͯ]/g, '') // saca tildes/diacríticos
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
@@ -196,6 +196,26 @@ async function applyReconciliation(client, bizId, manualId, maxiId) {
     );
   }
 
+  // 6b) Si el manual estaba en una agrupación de verdad, el del POS sale de «Sin agrupación»
+  //     (si no, queda en las dos: Diego 07/12/2026, «sigue estando el que está en Sin agrupación»).
+  const { rows: nomAgs } = await client.query(
+    `SELECT LOWER(TRIM(nombre)) AS n FROM agrupaciones WHERE id = ANY($1::int[])`,
+    [[...ags, ...agsLegacy].map((a) => a.id)]
+  );
+  const SIN_AGRUP = ['sin agrupacion', 'sin agrupación', 'sin agrupar', 'sin grupo'];
+  const ESPECIALES = [...SIN_AGRUP, 'todo', 'discontinuados', 'descontinuados'];
+  if (nomAgs.some((a) => !ESPECIALES.includes(a.n))) {
+    await client.query(
+      `UPDATE agrupaciones
+          SET articulos = (SELECT COALESCE(jsonb_agg(x), '[]'::jsonb) FROM jsonb_array_elements(articulos) x
+                            WHERE (x->>'id') IS DISTINCT FROM ($2::int)::text),
+              updated_at = NOW()
+        WHERE business_id = $1 AND LOWER(TRIM(nombre)) = ANY($3::text[])
+          AND articulos @> jsonb_build_array(jsonb_build_object('id', $2::int))`,
+      [bizId, maxiId, SIN_AGRUP]
+    );
+  }
+
   // 7) Borrar el manual de maxi_articles y app_articles
   //    (el posID ya existe en ambas, traído por el sync de Maxi)
   await client.query(
@@ -226,15 +246,9 @@ async function reconcileManualsAfterSync(bizId) {
     for (const { manual, candidates } of matches) {
       const manualId = Number(manual.articulo_id);
 
-      // Si ya hay un 'done' previo para este manual_id, saltar (no debería
-      // pasar porque el manual ya no existiría, pero por las dudas).
-      const { rows: doneRows } = await client.query(
-        `SELECT id FROM manual_reconciliations
-          WHERE business_id = $1 AND manual_id_old = $2 AND status = 'done'
-          LIMIT 1`,
-        [bizId, manualId]
-      );
-      if (doneRows.length) continue;
+      // Un 'done' viejo con este mismo id no frena: si el manual sigue existiendo es porque es otro
+      // artículo que reusó el id (antes se tomaba MIN(id)-1 y el id del vinculado volvía a salir).
+      // Pasó con L-1284 «Brioche Ribswich» (Diego 07/12/2026): tenía el Cód. del POS y no se vinculaba.
 
       // ¿Hay un 'pending' previo para este manual? Lo reciclamos en vez de duplicar.
       const { rows: pendingRows } = await client.query(
