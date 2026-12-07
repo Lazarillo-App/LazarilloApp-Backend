@@ -362,6 +362,34 @@ exports.crearArticulo = async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────
 // GET /:id/articles/:articleId — datos completos para el modal de edición
 // (código, nombre_original) que el objeto de fila de la tabla no siempre trae.
+// Artículos del POS para vincular a uno creado en Lazarillo (Diego 07/12/2026): los que todavía no
+// tienen receta ni vienen de una vinculación, del código más nuevo al más viejo (el que se acaba de
+// dar de alta en el POS queda arriba). ?q= busca por código (empieza con) o por nombre.
+exports.posLibres = async (req, res, next) => {
+  const bizId = getBusinessId(req);
+  if (!Number.isFinite(bizId)) return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
+  try {
+    const storageBizId = await resolveStorageBizId(bizId);
+    const q = String(req.query.q || '').trim();
+    const vals = [storageBizId];
+    let filtro = '';
+    if (/^\d+$/.test(q)) { vals.push(`${q}%`); filtro = `AND ma.articulo_id::text LIKE $2`; }
+    else if (q) { vals.push(`%${q}%`); filtro = `AND (ma.nombre ILIKE $2 OR ma.nombre_maxi ILIKE $2)`; }
+    const { rows } = await pool.query(
+      `SELECT ma.articulo_id AS id, ma.nombre, ma.subrubro AS rubro, ma.precio
+         FROM maxi_articles ma
+        WHERE ma.business_id = $1 AND ma.articulo_id > 0 ${filtro}
+          AND NOT EXISTS (SELECT 1 FROM recetas r WHERE r.business_id = ma.business_id AND r.article_id = ma.articulo_id)
+          AND NOT EXISTS (SELECT 1 FROM manual_reconciliations mr
+                           WHERE mr.business_id = ma.business_id AND mr.maxi_id_new = ma.articulo_id AND mr.status = 'done')
+        ORDER BY ma.articulo_id DESC
+        LIMIT 60`,
+      vals
+    );
+    return res.json({ ok: true, articulos: rows });
+  } catch (e) { return next(e); }
+};
+
 exports.obtenerArticulo = async (req, res, next) => {
   const bizId = getBusinessId(req);
   const articleId = Number(req.params.articleId);
@@ -426,7 +454,7 @@ exports.actualizarArticulo = async (req, res, next) => {
     return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
   }
 
-  const { nombre, rubro, subrubro, precio, codigoExterno } = req.body || {};
+  const { nombre, rubro, subrubro, precio, codigoExterno, nombreDelPos } = req.body || {};
   // Descripción propia (Lazarillo). undefined = no se toca; '' o null = se
   // borra y vuelve a usarse la de MaxiRest.
   const tocaDescripcion = Object.prototype.hasOwnProperty.call(req.body || {}, 'descripcion');
@@ -566,6 +594,9 @@ exports.actualizarArticulo = async (req, res, next) => {
       props.sku = skuFinal;
       props.codigo_externo = codigoExterno.trim();
       props.sin_equivalencia = false;
+      // ¿Al vincularse se llama como en el POS o como se lo nombró en Lazarillo? (Diego 07/12/2026).
+      // Se guarda en el manual: la vinculación puede pasar ahora o cuando el artículo llegue del POS.
+      if (typeof nombreDelPos === 'boolean') props.nombre_del_pos = nombreDelPos;
       sets.push(`props = $${pi++}`);
       vals.push(JSON.stringify(props));
     }
