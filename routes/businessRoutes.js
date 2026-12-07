@@ -10,6 +10,7 @@ const businesses = require('../controllers/businessController');
 const {
   listArticlesFromDB,
   listArticlesTreeFromDB,
+  listNuevos,
   salesSummaryFromDB,
   salesSeriesFromDB,
   syncNow,
@@ -193,6 +194,8 @@ router.post('/:id/maxi-refresh-menu', ensureFn('refreshMenu', refreshMenu));
 /* ───────── Catálogo (lecturas legacy) ───────── */
 router.get('/:id/articles', cacheJson(300), ensureFn('listArticlesFromDB', listArticlesFromDB));
 router.get('/:id/articles/tree', cacheJson(300), ensureFn('listArticlesTreeFromDB', listArticlesTreeFromDB));
+// «Nuevos» de Artículos e Insumos (Diego 07/12/2026): los últimos dados de alta, sin la carga inicial.
+router.get('/:id/nuevos', ensureFn('listNuevos', listNuevos));
 
 /* ───────── Ventas: export CSV ───────── */
 router.get(
