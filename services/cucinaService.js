@@ -433,7 +433,7 @@ async function volcar(con, desde, hasta) {
     await client.query(
       `DELETE FROM sales_daily_items
         WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $3::bigint
-          AND (source IN ('csv','maxi','fudo','wona','cucina') AND day = ANY($2::date[])
+          AND (source IN ('csv','maxi','fudo','wona','cucina','waitry') AND day = ANY($2::date[])
                OR source = 'cucina' AND day BETWEEN $4::date AND $5::date)`,
       [bid, conVentas, branchId, desde, hasta]);
     if (rows.length) {

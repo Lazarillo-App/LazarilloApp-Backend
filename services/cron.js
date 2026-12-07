@@ -266,6 +266,34 @@ function startCucinaCron() {
   }, { timezone: tz });
 }
 
+/**
+ * Waitry diario (07/12/2026): ventas, órdenes, artículos y comensales de su local de Waitry
+ * (services/waitryService.js). API oficial, solo lectura.
+ * - WAITRY_CRON=1 / 0 → fuerza encenderlo / apagarlo. Sin la variable, corre donde corre la ingesta.
+ * - CRON_WAITRY_SCHEDULE → default "30 5 * * *" (05:30).
+ */
+let waitryStarted = false;
+function startWaitryCron() {
+  if (waitryStarted) return;
+  waitryStarted = true;
+  const forzado = process.env.WAITRY_CRON;
+  const habilitado = forzado === '1' || (forzado !== '0' && gestionCronHabilitado());
+  if (!habilitado) {
+    console.log(`[cron] Waitry diario deshabilitado en este servicio (${process.env.RENDER_SERVICE_NAME || 'local'})`);
+    return;
+  }
+  const tz = process.env.CRON_TZ || 'America/Argentina/Buenos_Aires';
+  const expr = process.env.CRON_WAITRY_SCHEDULE || '30 5 * * *';
+  console.log(`[cron] Waitry diario habilitado. TZ=${tz} schedule=${expr}`);
+  cron.schedule(expr, async () => {
+    try {
+      await require('./waitryService').corridaDiaria();
+    } catch (e) {
+      console.error('[cron] ❌ error en Waitry diario:', e.message);
+    }
+  }, { timezone: tz });
+}
+
 function startWonaCron() {
   if (wonaStarted) return;
   wonaStarted = true;
@@ -331,6 +359,8 @@ function startGestionCron() {
   startWonaCron();
   // Cucina diario: su propia llave (CUCINA_CRON).
   startCucinaCron();
+  // Waitry diario: su propia llave (WAITRY_CRON).
+  startWaitryCron();
   // Servicios por hora: su propia llave (SERVICIOS_CRON).
   startServiciosCron();
 

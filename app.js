@@ -286,6 +286,8 @@ app.use('/api/businesses/:businessId/fudo', require('./routes/fudoRoutes'));
 app.use('/api/businesses/:businessId/wona', require('./routes/wonaRoutes'));
 // Cucina (01/12/2026): API oficial, solo lectura (services/cucinaService.js).
 app.use('/api/businesses/:businessId/cucina', require('./routes/cucinaRoutes'));
+// Waitry (07/12/2026): API oficial, solo lectura (services/waitryService.js).
+app.use('/api/businesses/:businessId/waitry', require('./routes/waitryRoutes'));
 app.use('/api/businesses/:businessId/arca', require('./routes/arcaRoutes'));
 app.use('/api/businesses/:businessId/produccion', requireFuncion('produccion'), require('./routes/produccionRoutes'));
 app.use('/api/businesses/:businessId/mantenimiento', requireFuncion('mantenimiento'), require('./routes/mantenimientoRoutes'));
