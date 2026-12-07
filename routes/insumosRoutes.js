@@ -130,6 +130,7 @@ router.get('/:id/uso-resumen', ctrl.usoInsumoResumen);
 router.put('/:id/uso/:itemId/merma', blockStaffWrite, A.usoMerma, ctrl.usoInsumoCambiarMerma);
 router.put('/:id/uso/:itemId/cantidad', blockStaffWrite, A.usoCantidad, ctrl.usoInsumoCambiarCantidad);
 router.post('/:id/uso/quitar', blockStaffWrite, A.usoQuitar, ctrl.usoInsumoQuitar);
+router.post('/:id/uso/discontinuar', blockStaffWrite, A.usoDiscontinuar, ctrl.usoInsumoDiscontinuar);
 
 /* ================== CRUD MANUAL INSUMOS ================== */
 router.post('/normalizar-nombres', blockStaffWrite, A.normalizar, ctrl.normalizarNombres);

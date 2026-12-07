@@ -3408,7 +3408,18 @@ exports.usoInsumo = async (req, res) => {
          ma.articulo_id      AS art_codigo,
          ma.nombre           AS art_nombre,
          ie.codigo_maxi      AS elab_codigo,
-         ie.nombre           AS elab_nombre
+         ie.nombre           AS elab_nombre,
+         NULLIF(btrim(ri.observaciones), '') AS observaciones,
+         -- Discontinuada (Diego 07/12/2026): el artículo está en la agrupación Discontinuados de la
+         -- organización, o el elaborado en los insumos discontinuados de este negocio.
+         CASE WHEN r.insumo_id IS NOT NULL THEN EXISTS (
+                SELECT 1 FROM insumo_group_items gi JOIN insumo_groups g ON g.id = gi.group_id
+                 WHERE gi.insumo_id = r.insumo_id AND g.business_id = $3 AND g.nombre ~* '^ *discontinuad')
+              ELSE EXISTS (
+                SELECT 1 FROM agrupaciones g, jsonb_array_elements(COALESCE(g.articulos, '[]'::jsonb)) x
+                 WHERE g.business_id = ANY($2::int[]) AND g.nombre ~* '^ *discontinuad'
+                   AND (x->>'id' = r.article_id::text OR x #>> '{}' = r.article_id::text))
+         END                 AS discontinuada
        FROM receta_items ri
        JOIN recetas r        ON r.id = ri.receta_id
        LEFT JOIN maxi_articles ma ON ma.articulo_id = r.article_id AND ma.business_id = r.business_id
@@ -3416,9 +3427,12 @@ exports.usoInsumo = async (req, res) => {
        LEFT JOIN insumo_mermas im ON im.id = ri.merma_id
       WHERE ri.insumo_id = $1 AND r.business_id = ANY($2::int[]) AND r.active = TRUE
       ORDER BY COALESCE(ma.nombre, ie.nombre, r.nombre)`,
-      [insumoId, orgBizIds]
+      [insumoId, orgBizIds, businessId]
     );
     const uso = rows.map(x => ({
+      business_id: Number(x.business_id),
+      observaciones: x.observaciones || null,
+      discontinuada: !!x.discontinuada,
       item_id: x.item_id,
       receta_id: x.receta_id,
       es_elaborado: x.receta_insumo_id != null,
@@ -3437,6 +3451,82 @@ exports.usoInsumo = async (req, res) => {
     return res.json({ ok: true, uso, total: uso.length });
   } catch (e) {
     console.error('usoInsumo error:', { code: e.code, msg: e.message });
+    return res.status(500).json({ ok: false, error: e.message });
+  }
+};
+
+// POST /insumos/:id/uso/discontinuar  body { recetas: [{ owner_id, es_elaborado, business_id }] }
+// Discontinúa recetas desde la pestaña Uso del insumo (Diego 07/12/2026). Un artículo pasa a la
+// agrupación Discontinuados con el mismo endpoint que usa la tabla (create-or-move: lo saca de las
+// demás); un elaborado entra en los insumos discontinuados de este negocio. El aviso lo arma
+// services/avisosInsumos.js (usoDiscontinuar) con lo que devuelve.
+exports.usoInsumoDiscontinuar = async (req, res) => {
+  try {
+    const businessId = Number(req.business?.id) || getBusinessId(req);
+    const insumoId = Number(req.params.id);
+    const recetas = Array.isArray(req.body?.recetas) ? req.body.recetas : [];
+    if (!Number.isFinite(businessId) || !Number.isFinite(insumoId) || !recetas.length) {
+      return res.status(400).json({ ok: false, error: 'parámetros inválidos' });
+    }
+    const orgBizIds = (await getOrgBizIds(businessId)).map(Number);
+    const porNegocio = new Map();
+    const elaborados = new Set();
+    for (const r of recetas) {
+      const id = Number(r?.owner_id);
+      if (!Number.isFinite(id) || id === 0) continue;
+      if (r?.es_elaborado) { if (id > 0) elaborados.add(id); continue; }
+      const b = Number(r?.business_id) || businessId;
+      if (!orgBizIds.includes(b)) continue;
+      if (!porNegocio.has(b)) porNegocio.set(b, new Set());
+      porNegocio.get(b).add(id);
+    }
+    const nombres = [];
+
+    // Artículos: el mismo create-or-move de la tabla, una vez por negocio.
+    const { createOrMoveAgrupacion } = require('./agrupacionesController');
+    for (const [b, set] of porNegocio) {
+      const ids = [...set];
+      const r = await new Promise((resolve) => {
+        const fakeRes = {
+          statusCode: 200,
+          status(c) { this.statusCode = c; return this; },
+          json(body) { resolve({ status: this.statusCode, body }); return this; },
+        };
+        createOrMoveAgrupacion({
+          businessId: b, params: {}, query: {}, headers: {}, header: () => undefined,
+          user: req.user, body: { nombre: 'Discontinuados', ids },
+        }, fakeRes);
+      });
+      if (r.status >= 400 || r.body?.ok === false) {
+        return res.status(500).json({ ok: false, error: r.body?.error || 'No se pudo discontinuar' });
+      }
+      const { rows } = await pool.query(
+        `SELECT nombre FROM maxi_articles WHERE business_id = $1 AND articulo_id = ANY($2::int[])`, [b, ids]);
+      nombres.push(...rows.map((x) => x.nombre));
+    }
+
+    // Elaborados: a los insumos discontinuados de este negocio (se crea la agrupación si no está).
+    if (elaborados.size) {
+      const ids = [...elaborados];
+      let { rows: g } = await pool.query(
+        `SELECT id FROM insumo_groups WHERE business_id = $1 AND nombre ~* '^ *discontinuad' ORDER BY id LIMIT 1`, [businessId]);
+      if (!g.length) {
+        ({ rows: g } = await pool.query(
+          `INSERT INTO insumo_groups (business_id, nombre) VALUES ($1, 'Discontinuados') RETURNING id`, [businessId]));
+      }
+      await pool.query(
+        `INSERT INTO insumo_group_items (group_id, insumo_id)
+         SELECT $1, i.id FROM insumos i WHERE i.id = ANY($2::int[]) AND i.business_id = ANY($3::int[])
+         ON CONFLICT DO NOTHING`,
+        [g[0].id, ids, orgBizIds]
+      );
+      const { rows } = await pool.query(`SELECT nombre FROM insumos WHERE id = ANY($1::int[])`, [ids]);
+      nombres.push(...rows.map((x) => x.nombre));
+    }
+
+    return res.json({ ok: true, discontinuadas: nombres.length, nombres });
+  } catch (e) {
+    console.error('usoInsumoDiscontinuar error:', { code: e.code, msg: e.message });
     return res.status(500).json({ ok: false, error: e.message });
   }
 };
