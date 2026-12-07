@@ -205,9 +205,7 @@ exports.crearArticulo = async (req, res, next) => {
     // ID negativo secuencial para artículos manuales (no interfiere con IDs de Maxi)
     // Usamos FOR UPDATE para evitar race conditions y buscamos globalmente (no solo por biz)
     const { rows: minRows } = await client.query(
-      `SELECT COALESCE(MIN(id), 0) - 1 AS next_id
-         FROM app_articles
-        WHERE id < 0`
+      `SELECT LEAST(COALESCE((SELECT MIN(id) FROM app_articles WHERE id < 0), 0), COALESCE((SELECT MIN(articulo_id) FROM maxi_articles WHERE articulo_id < 0), 0), COALESCE((SELECT MIN(manual_id_old) FROM manual_reconciliations), 0)) - 1 AS next_id /* nunca reusar un id ya vinculado y borrado */`
     );
     const newId = Math.min(minRows[0].next_id, -1);
     console.log('[crearArticulo] newId calculado:', newId);
