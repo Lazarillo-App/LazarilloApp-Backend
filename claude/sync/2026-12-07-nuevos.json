@@ -1,0 +1,41 @@
+[
+ {
+  "clave": "2026-12-07-manual-nuevos",
+  "tipo": "manual_seccion",
+  "capitulo": "articulos",
+  "seccion": "que-mirar",
+  "buscar": "**Venden poco**, **Promociones**",
+  "reemplazar": "**Venden poco**, **A revisar**, **Nuevos** (los últimos 10 artículos dados de alta, con su fecha y un ⚠ si todavía no tienen receta; la carga inicial no cuenta), **Promociones**"
+ },
+ {
+  "clave": "2026-12-07-manual-sinagrup",
+  "tipo": "manual_seccion",
+  "capitulo": "articulos",
+  "seccion": "que-mirar",
+  "buscar": "la ordenás por Rubro o SubRubro.",
+  "reemplazar": "la ordenás por Rubro o SubRubro. **Sin agrupación** se ve en una sola lista, sin separar por rubro, salvo en la carga inicial (más de 50 artículos sin agrupar), donde las separaciones ayudan a ordenar todo."
+ },
+ {
+  "clave": "2026-12-07-nuevos-01",
+  "tipo": "tarea",
+  "titulo": "Artículos: agrupación «Nuevos» y Sin agrupación en una lista",
+  "modulo": "recetas",
+  "prioridad": "media",
+  "detalle": "Diego 07/12: «Nuevos» con los últimos 10 artículos dados de alta (sin la carga inicial: días con 50 altas o más), fecha de alta y ⚠ sin receta. Sin agrupación sin separar por rubro/subrubro salvo en carga inicial (>50 sin agrupar)."
+ },
+ {
+  "clave": "2026-12-07-nuevos-02",
+  "tipo": "cambio",
+  "titulo": "Artículos: agrupación «Nuevos» y Sin agrupación en una lista",
+  "estado": "hecha",
+  "nota": "Back #331 (GET /businesses/:id/nuevos) y front #595."
+ },
+ {
+  "clave": "2026-12-07-nuevos-03",
+  "tipo": "tarea",
+  "titulo": "Insumos: agrupación «Nuevos»",
+  "modulo": "recetas",
+  "prioridad": "media",
+  "detalle": "Diego 07/12: lo mismo que en Artículos, en Insumos: los últimos 10 insumos dados de alta (sin la carga inicial) y ⚠ si nunca se compró. El endpoint GET /businesses/:id/nuevos ya devuelve los insumos. También Sin agrupación de insumos en una sola lista salvo carga inicial."
+ }
+]
