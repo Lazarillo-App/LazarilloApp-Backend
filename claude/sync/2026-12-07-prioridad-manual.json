@@ -1,0 +1,8 @@
+[
+  {
+    "clave": "2026-12-07-prioridad-manual-01",
+    "tipo": "guia_parche",
+    "buscar": "Cómo corregir el Manual sin sesión: entrada manual_seccion en claude/sync.json.\n\nGuías de Anthony (primera vez)",
+    "reemplazar": "Cómo corregir el Manual sin sesión: entrada manual_seccion en claude/sync.json.\n· Prioridad (Diego 07/12/2026): al actualizar el Manual y las guías, primero van\n  las funciones nuevas dentro de pantallas que YA tienen guía: se suman a esa\n  guía y a su capítulo. Las pantallas nuevas vienen después, y solo cuando\n  están terminadas (una pantalla a medio hacer no lleva guía todavía).\n\nGuías de Anthony (primera vez)"
+  }
+]
