@@ -47,6 +47,8 @@ const ALLOWED_TYPES = new Set([
   'wona_conectado', 'wona_desconectado', 'wona_sincronizado', 'wona_vencido',
   // Cucina (01/12/2026)
   'cucina_conectado', 'cucina_desconectado', 'cucina_sincronizado', 'cucina_vencido',
+  // Avisos ABM genéricos (#51) y aumentos de precios borrados con Deshacer (#10)
+  'abm', 'aumento_borrado',
 ]);
 
 function safeType(type) {

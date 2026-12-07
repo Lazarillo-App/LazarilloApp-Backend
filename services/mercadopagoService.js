@@ -494,6 +494,39 @@ function traerCobros(token, mpUserId, desde, hasta, opciones) {
   return buscarPagos(token, { 'collector.id': mpUserId }, desde, hasta, pagoAFila, opciones);
 }
 
+/** Destinatario de un pago o transferencia saliente (#184): datos bancarios del receptor o collector. */
+function nombreDestinatario(p) {
+  const limpio = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+  const bi = p.point_of_interaction?.transaction_data?.bank_info?.collector;
+  const col = p.collector;
+  const candidatos = [
+    bi?.account_holder_name,
+    bi?.long_name,
+    [col?.first_name, col?.last_name].filter(Boolean).join(' '),
+    col?.name,
+    col?.nickname,
+    col?.email,
+  ];
+  for (const c of candidatos) {
+    const v = limpio(c);
+    if (v && !/^(null|undefined|varios)$/i.test(v)) return v;
+  }
+  return '';
+}
+
+function cuentaDestinoDePago(p) {
+  const bi = p.point_of_interaction?.transaction_data?.bank_info?.collector;
+  const v = String(bi?.cbu || bi?.cvu || bi?.account_id || '').trim();
+  return v || null;
+}
+
+function docDestinatario(p) {
+  const ident = p.point_of_interaction?.transaction_data?.bank_info?.collector?.identification
+    || p.collector?.identification || {};
+  const n = String(ident.number || '').replace(/\s+/g, '').trim();
+  return n || null;
+}
+
 /**
  * Un pago que HIZO la cuenta (a un proveedor, una compra, una transferencia) → egreso.
  * Lo que la cuenta se paga a sí misma no es un egreso.
@@ -505,11 +538,18 @@ function pagoHechoAFila(p, mpUserId) {
   if (imp <= 0) return null;
   const f = enAR(p.date_approved || p.date_created);
   if (!f) return null;
-  const detalle = String(p.description || '').trim()
+  const destinatario = nombreDestinatario(p);
+  const destinoCuenta = cuentaDestinoDePago(p);
+  const doc = docDestinatario(p);
+  const desc = String(p.description || '').trim();
+  const descUtil = desc && !/^varios$/i.test(desc) ? desc : '';
+  const detalle = descUtil
+    || destinatario
     || (p.operation_type === 'money_transfer' ? 'Transferencia enviada' : 'Pago con Mercado Pago');
   return {
     id: `mpp${p.id}`, mpId: p.id, origen: 'pago', fecha: f.fecha, hora: f.hora,
     tipo: p.operation_type === 'money_transfer' ? 'Transferencia' : 'Pago', detalle,
+    destinatario: destinatario || null, destinoCuenta, doc,
     medio: TIPO_MEDIO[p.payment_type_id] || String(p.payment_type_id || ''), imp,
     ref: String(p.external_reference || '').trim() || null,
   };
@@ -641,7 +681,10 @@ async function aplicarReporte(businessId, sucursal, desde, hasta, { tokenListo, 
           [businessId, sucursal, JSON.stringify(banco)]);
       }
     }
-    egresos.forEach((x) => { x.cuenta = t.fila.mp_user_id; });
+    egresos.forEach((x) => {
+      if (!x.destinoCuenta && x.cuenta && String(x.cuenta) !== String(t.fila.mp_user_id)) x.destinoCuenta = x.cuenta;
+      x.cuenta = t.fila.mp_user_id;
+    });
     await guardarEgresos(businessId, sucursal, desde, hasta, 'reporte', egresos, pool, t.fila.mp_user_id);
     return { reporte: 'listo', nombres: conNombre, egresos: egresos.length };
   } catch (e) {
@@ -655,7 +698,7 @@ async function aplicarReporte(businessId, sucursal, desde, hasta, { tokenListo, 
 // mp_pagos (raw). Las filas que leen la conciliación y Movimientos bancarios (banco, egresos,
 // devoluciones) se arman desde ahí: sumar una columna = subir VERSION_FILAS y se rearman todas las
 // filas desde lo guardado, sin volver a pedirle nada a MP (mercadopagoDiario.js).
-const VERSION_FILAS = 4; // 4 (15/11): email del pagador. 3 (15/11): 3 (15/11): cada fila dice de qué cuenta de MP viene (varias cuentas por sucursal)
+const VERSION_FILAS = 5; // 5 (07/12): destinatario y cuenta destino en pagos hechos / salidas (#184). 4 (15/11): email del pagador. 3 (15/11): cada fila dice de qué cuenta de MP viene (varias cuentas por sucursal)
 const restarDiasIso = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
 
 /** Saca de lo que manda MP lo que pesa y no sirve (imágenes del QR). */

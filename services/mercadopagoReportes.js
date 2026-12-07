@@ -197,10 +197,15 @@ function analizar(filas) {
       const base = `mpr:${id || fecha}:${String(f.DESCRIPTION || '').toLowerCase()}`;
       const n = (vistos.get(base) || 0) + 1;
       vistos.set(base, n);
+      const destinoCuenta = String(f.PAYOUT_BANK_ACCOUNT_NUMBER || f.BANK_ACCOUNT || '').trim();
+      const destinatario = String(f.COUNTERPART_NAME || f.PAYOUT_BANK_ACCOUNT_HOLDER || f.PAYER_NAME || '').replace(/\s+/g, ' ').trim();
+      const ref = String(f.EXTERNAL_REFERENCE || '').trim();
       egresos.push({
         id: n > 1 ? `${base}:${n}` : base, origen: 'reporte', fecha, hora: horaDe(f.DATE),
         tipo: tipoEgreso(f.DESCRIPTION), detalle: String(f.DESCRIPTION || ''), imp: Math.round(debito * 100) / 100,
-        cuenta: String(f.PAYOUT_BANK_ACCOUNT_NUMBER || ''), mpId: id || null,
+        cuenta: destinoCuenta, destinoCuenta: destinoCuenta || null,
+        destinatario: destinatario && !/^(null|undefined|varios)$/i.test(destinatario) ? destinatario : null,
+        ref: ref || null, mpId: id || null,
       });
     }
     if (num(f.NET_CREDIT_AMOUNT) > 0) {

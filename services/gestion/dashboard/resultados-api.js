@@ -549,7 +549,7 @@ async function borrarAumento({ businessId, sucursal, body, actorUserId = null, s
   await db.execute(sql`DELETE FROM gestion_aumentos_precio WHERE ${donde} AND origen = 'manual'`);
   const [a, m, dd] = d.fecha.split("-");
   require("../../notificationService").avisarAlEquipo({
-    businessId, actorUserId, type: "aumento_borrado",
+    businessId, actorUserId, type: "aumento_borrado", incluirActor: true,
     title: `Se borró el aumento de precios del ${dd}/${m}/${a}`,
     message: "Si fue un error, tocá Deshacer y vuelve a quedar anotado.",
     metadata: { kind: "aumento_borrado", fecha: d.fecha, sucursal: sucursalParam ?? null },

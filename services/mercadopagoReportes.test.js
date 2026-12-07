@@ -93,3 +93,24 @@ test('reporte: la reserva no es otra salida y la hora pasa a Argentina', () => {
   const e = r.analizar(r.parsearCSV(csv)).egresos.map((x) => [x.fecha, x.hora, x.detalle, x.imp]);
   assert.deepStrictEqual(e, [['2026-11-04', '14:30', 'payout', 448414.44], ['2026-11-05', '00:30', 'payment', 100]]);
 });
+
+test('salidas (#184): guarda destinoCuenta y destinatario sin perderlos y limpia «Varios»', () => {
+  const csv = 'DATE,SOURCE_ID,RECORD_TYPE,DESCRIPTION,NET_CREDIT_AMOUNT,NET_DEBIT_AMOUNT,PAYOUT_BANK_ACCOUNT_NUMBER,COUNTERPART_NAME\n'
+    + '2026-11-07T10:00:00.000-03:00,113,release,payout,0,50000,0000003100012345678901,"Distribuidora Sur SA"\n';
+  const { egresos } = r.analizar(r.parsearCSV(csv));
+  assert.strictEqual(egresos[0].destinoCuenta, '0000003100012345678901');
+  assert.strictEqual(egresos[0].destinatario, 'Distribuidora Sur SA');
+
+  const base = { id: 8, status: 'approved', transaction_amount: 25000, date_created: '2026-11-08T12:00:00.000-03:00', payment_type_id: 'account_money', collector_id: 999 };
+  const tf = mp._pagoHechoAFila({
+    ...base, operation_type: 'money_transfer', description: 'Varios',
+    point_of_interaction: { transaction_data: { bank_info: { collector: { account_holder_name: 'Juan Perez', cbu: '0170099920000012345678' } } } },
+  }, 55);
+  assert.strictEqual(tf.destinatario, 'Juan Perez');
+  assert.strictEqual(tf.destinoCuenta, '0170099920000012345678');
+  assert.strictEqual(tf.detalle, 'Juan Perez');
+
+  const sinNombre = mp._pagoHechoAFila({ ...base, operation_type: 'money_transfer', description: 'Varios' }, 55);
+  assert.strictEqual(sinNombre.destinatario, null);
+  assert.strictEqual(sinNombre.detalle, 'Transferencia enviada');
+});
