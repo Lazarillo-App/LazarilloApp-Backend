@@ -24,7 +24,7 @@ const LOGO_SQL = `NULLIF(COALESCE(b.props->'branding'->>'logo_url', b.brand_logo
 function fila(r) {
   const landing = r.landing || {};
   return {
-    id: r.id,
+    id: Number(r.id),
     negocio: r.name,
     nombre: landing.nombre || r.name,
     estado: ESTADOS.includes(landing.estado) ? landing.estado : 'pendiente',
