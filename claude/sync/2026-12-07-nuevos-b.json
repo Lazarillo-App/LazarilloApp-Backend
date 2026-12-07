@@ -1,0 +1,25 @@
+[
+ {
+  "clave": "2026-12-07-nuevos-01b",
+  "tipo": "tarea",
+  "titulo": "Artículos: agrupación «Nuevos» y Sin agrupación en una lista",
+  "modulo": "recetas",
+  "prioridad": "normal",
+  "detalle": "Diego 07/12: «Nuevos» con los últimos 10 artículos dados de alta (sin la carga inicial: días con 50 altas o más), fecha de alta y ⚠ sin receta. Sin agrupación sin separar por rubro/subrubro salvo en carga inicial (>50 sin agrupar)."
+ },
+ {
+  "clave": "2026-12-07-nuevos-02b",
+  "tipo": "cambio",
+  "titulo": "Artículos: agrupación «Nuevos» y Sin agrupación en una lista",
+  "estado": "hecha",
+  "nota": "Back #331 (GET /businesses/:id/nuevos) y front #595."
+ },
+ {
+  "clave": "2026-12-07-nuevos-03b",
+  "tipo": "tarea",
+  "titulo": "Insumos: agrupación «Nuevos»",
+  "modulo": "recetas",
+  "prioridad": "normal",
+  "detalle": "Diego 07/12: lo mismo que en Artículos, en Insumos: los últimos 10 insumos dados de alta (sin la carga inicial) y ⚠ si nunca se compró. El endpoint GET /businesses/:id/nuevos ya devuelve los insumos. También Sin agrupación de insumos en una sola lista salvo carga inicial."
+ }
+]
