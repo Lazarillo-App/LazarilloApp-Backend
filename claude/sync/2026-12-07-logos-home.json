@@ -1,0 +1,12 @@
+[
+  {
+    "clave": "2026-12-07-logos-home-01",
+    "tipo": "tarea",
+    "titulo": "Logos de clientes en «Ya lo usan» de la home, automáticos",
+    "detalle": "Pedido de Diego 07/12/2026. Todo negocio que carga su logo entra en Panel super › Logos de la home como pendiente; Diego lo aprueba u oculta (y puede cambiar el nombre que se ve). La home de producción muestra solo los aprobados; testing muestra todos (LANDING_LOGOS_TODOS=1 en el back de testing). El gris lo arma Cloudinary (e_make_transparent + e_colorize, sin costo extra); los logos armados a mano siguen fijos. Un negocio pausado sale solo de la home.",
+    "modulo": "super",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "solicitante_id": 2
+  }
+]

@@ -197,6 +197,28 @@ router.delete('/feriados/:id', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Logos de «Ya lo usan» en la landing (Diego 07/12/2026): todo negocio con logo entra como pendiente;
+// acá se aprueba u oculta. En producción la landing muestra solo los aprobados.
+const landingLogos = require('../services/landingLogosService');
+const NOMBRE_ESTADO_LOGO = { aprobado: 'aprobó', oculto: 'ocultó', pendiente: 'volvió a pendiente' };
+router.get('/landing-logos', async (_req, res, next) => {
+  try { responder(res, await landingLogos.listarSuper()); } catch (e) { next(e); }
+});
+router.patch('/landing-logos/:id', async (req, res, next) => {
+  try {
+    const out = await landingLogos.cambiar(req.params.id, req.body || {}, req.user.id);
+    if (!out.error) {
+      const { logo, antes } = out;
+      const partes = [];
+      if (logo.estado !== antes.estado) partes.push(`${NOMBRE_ESTADO_LOGO[logo.estado]} el logo en la home`);
+      if (logo.nombre !== antes.nombre) partes.push(`cambió el nombre en la home: ${antes.nombre} → ${logo.nombre}`);
+      if (partes.length) actividad.registrar(req.user.id, 'landing', partes.join(' y '), { titulo: `Logo en la home: ${logo.nombre}` }).catch(() => {});
+      delete out.antes;
+    }
+    responder(res, out);
+  } catch (e) { next(e); }
+});
+
 router.get('/actividad', async (req, res, next) => {
   try { responder(res, await actividad.listar(req.user.id, req.query.limite)); } catch (e) { next(e); }
 });
