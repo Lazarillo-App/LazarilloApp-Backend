@@ -1,0 +1,17 @@
+[
+ {
+  "clave": "2026-12-08-manual-insumos-nuevos",
+  "tipo": "manual_seccion",
+  "capitulo": "insumos",
+  "seccion": "agrupaciones",
+  "buscar": "**Top 20** los que más comprás, y además las agrupaciones que armes.",
+  "reemplazar": "**Top 20** los que más comprás, **Nuevos** los últimos 10 dados de alta (con su fecha y un ⚠ si todavía no se compraron; la carga inicial no cuenta), y además las agrupaciones que armes. **Sin agrupación** se ve en una sola lista, sin separar por rubro, salvo en la carga inicial (más de 50 insumos sin agrupar)."
+ },
+ {
+  "clave": "2026-12-08-insumos-nuevos-hecha",
+  "tipo": "cambio",
+  "id": 197,
+  "estado": "hecha",
+  "nota": "Front #601 (usa GET /businesses/:id/nuevos del back #331)."
+ }
+]
