@@ -569,6 +569,7 @@ router.get('/:id/articles/:articleId', ensureFn('artABM.obtenerArticulo', artABM
 
 // Editar artículo (manual o agregar equivalencia externa)
 router.patch('/:id/articles/:articleId', blockStaffWrite, ensureFn('artABM.actualizarArticulo', artABM.actualizarArticulo));
+router.post('/:id/articles/:articleId/vinculo', blockStaffWrite, ensureFn('artABM.cambiarVinculo', artABM.cambiarVinculo));
 
 // Editar Insumo (manual o agregar equivalencia externa)
 router.put('/:id/articles/clasificacion', blockStaffWrite, ensureFn('artABM.asignarClasificacion', artABM.asignarClasificacion));
