@@ -117,9 +117,9 @@ exports.listMembers = async (req, res, next) => {
             const params = [scopeType, Number(scopeId)];
             let whereCallerScope = '';
             if (callerRole === 'admin') {
-                // admin solo ve los suyos + el creado por él
+                // admin ve todo el Staff del alcance + los suyos + quienes él creó
                 params.push(uid);
-                whereCallerScope = ` AND (ua.granted_by_user_id = $3 OR ua.user_id = $3)`;
+                whereCallerScope = ` AND (ua.role = 'staff' OR ua.granted_by_user_id = $3 OR ua.user_id = $3)`;
             }
 
             // El owner del negocio (app_businesses.owner_id) puede no tener fila en
@@ -284,7 +284,7 @@ exports.listPendingInvitations = async (req, res, next) => {
         let whereCallerScope = '';
         if (callerRole === 'admin') {
             params.push(uid);
-            whereCallerScope = ` AND ua.granted_by_user_id = $3`;
+            whereCallerScope = ` AND (ua.role = 'staff' OR ua.granted_by_user_id = $3)`;
         }
 
         const { rows } = await pool.query(
@@ -670,8 +670,8 @@ exports.resendInvitation = async (req, res, next) => {
         const callerRole = await assertManagerOnScope(uid, a.scope_type, a.scope_id, res);
         if (!callerRole) return;
 
-        // Admin solo puede reenviar a quienes él invitó
-        if (callerRole === 'admin' && a.granted_by_user_id !== uid) {
+        // Admin puede reenviar a cualquier Staff del alcance o a quienes él invitó (BIGINT viene como string).
+        if (callerRole === 'admin' && a.role !== 'staff' && Number(a.granted_by_user_id) !== Number(uid)) {
             return res.status(403).json({ ok: false, error: 'forbidden' });
         }
 
@@ -776,8 +776,11 @@ exports.updateAssignment = async (req, res, next) => {
         if (tocaAjustes && rolParaAjustes !== 'staff' && callerRole !== 'owner') {
             return res.status(403).json({ ok: false, error: 'only_owner_assigns_roles' });
         }
-        // Admin solo puede tocar a quienes él creó
-        if (callerRole === 'admin' && a.granted_by_user_id !== uid) {
+        // Admin puede gestionar cualquier Staff del alcance (puesto/subrol, áreas, ajustes, alias),
+        // aunque lo haya invitado el dueño o haya entrado por QR. A otro Admin solo si él mismo lo creó.
+        // Nota: BIGINT en pg viene como string, por eso comparamos con Number().
+        const mismoCreador = a.granted_by_user_id != null && Number(a.granted_by_user_id) === Number(uid);
+        if (callerRole === 'admin' && a.role !== 'staff' && !mismoCreador) {
             return res.status(403).json({ ok: false, error: 'forbidden' });
         }
 
@@ -931,14 +934,14 @@ exports.revokeAssignment = async (req, res, next) => {
         if (a.role === 'owner' && await esTitularDe(pool, a.user_id, a.scope_type, a.scope_id)) {
             return res.status(403).json({ ok: false, error: 'cannot_revoke_owner' });
         }
-        if (a.user_id === uid) {
+        if (Number(a.user_id) === Number(uid)) {
             return res.status(403).json({ ok: false, error: 'cannot_revoke_self' });
         }
 
         const callerRole = await assertManagerOnScope(uid, a.scope_type, a.scope_id, res);
         if (!callerRole) return;
 
-        if (callerRole === 'admin' && a.granted_by_user_id !== uid) {
+        if (callerRole === 'admin' && a.role !== 'staff' && Number(a.granted_by_user_id) !== Number(uid)) {
             return res.status(403).json({ ok: false, error: 'forbidden' });
         }
         if (a.role === 'owner' && callerRole !== 'owner') {
