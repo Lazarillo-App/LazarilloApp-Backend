@@ -381,7 +381,8 @@ exports.posLibres = async (req, res, next) => {
         WHERE ma.business_id = $1 AND ma.articulo_id > 0 ${filtro}
           AND NOT EXISTS (SELECT 1 FROM recetas r WHERE r.business_id = ma.business_id AND r.article_id = ma.articulo_id)
           AND NOT EXISTS (SELECT 1 FROM manual_reconciliations mr
-                           WHERE mr.business_id = ma.business_id AND mr.maxi_id_new = ma.articulo_id AND mr.status = 'done')
+                           WHERE mr.business_id = ma.business_id AND mr.maxi_id_new = ma.articulo_id AND mr.status = 'done'
+                             AND mr.reverted_at IS NULL)
         ORDER BY ma.articulo_id DESC
         LIMIT 60`,
       vals
@@ -441,6 +442,14 @@ exports.obtenerArticulo = async (req, res, next) => {
       }
     } catch (_) { /* sin réplica: queda la del sync */ }
     rows[0].descripcion = rows[0].descripcion_propia ?? rows[0].descripcion_original ?? null;
+    // Si vino de vincular un artículo de Lazarillo, la ficha deja cambiar o deshacer el vínculo (Diego 08/12/2026).
+    const { rows: vin } = await pool.query(
+      `SELECT manual_id_old, nombre, resolved_at FROM manual_reconciliations
+        WHERE business_id = $1 AND maxi_id_new = $2 AND status = 'done' AND reverted_at IS NULL
+        ORDER BY resolved_at DESC NULLS LAST, id DESC LIMIT 1`,
+      [storageBizId, articleId]
+    );
+    if (vin[0]) rows[0].vinculo = { lazarilloId: vin[0].manual_id_old, nombre: vin[0].nombre, fecha: vin[0].resolved_at };
     return res.json({ ok: true, articulo: rows[0] });
   } catch (e) {
     console.error('[obtenerArticulo]', e.message);
@@ -674,6 +683,49 @@ exports.actualizarArticulo = async (req, res, next) => {
   } catch (e) {
     try { await client.query('ROLLBACK'); } catch { }
     console.error('[actualizarArticulo]', e.message);
+    next(e);
+  } finally {
+    client.release();
+  }
+};
+
+// ─────────────────────────────────────────────────────────────
+// POST /businesses/:id/articles/:articleId/vinculo — cambiar o deshacer la vinculación de un
+// artículo creado en Lazarillo con uno del POS (Diego 08/12/2026: «me puedo equivocar en la
+// vinculación y ahí no hay vuelta atrás»).
+// Body: { accion: 'cambiar', codigo } | { accion: 'desvincular' }
+// ─────────────────────────────────────────────────────────────
+exports.cambiarVinculo = async (req, res, next) => {
+  const bizId = getBusinessId(req);
+  const posId = Number(req.params.articleId);
+  const { accion, codigo } = req.body || {};
+  if (!Number.isFinite(bizId) || !(posId > 0) || !['cambiar', 'desvincular'].includes(accion)) {
+    return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
+  }
+  const storageBizId = await resolveStorageBizId(bizId);
+  const svc = require('../services/manualReconciliation');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = accion === 'cambiar'
+      ? await svc.cambiarVinculo(client, storageBizId, posId, Number(String(codigo || '').trim()))
+      : await svc.desvincular(client, storageBizId, posId);
+    await client.query('COMMIT');
+    invalidateCacheForBiz(bizId);
+    if (storageBizId !== bizId) invalidateCacheForBiz(storageBizId);
+    avisarAlEquipoSinEsperar({
+      businessId: bizId, actorUserId: req.user?.id, type: 'articulo_move',
+      title: accion === 'cambiar' ? `Vínculo cambiado: ${r.nombre}` : `Desvinculado del POS: ${r.nombre}`,
+      message: accion === 'cambiar'
+        ? `Código del POS ${posId} → ${r.articuloId} (receta y agrupación pasan al nuevo)`
+        : `Vuelve a ser ${r.sku}; el ${posId} queda como lo trae el POS`,
+      metadata: { kind: 'articulo_move', scope: 'articulo', ids: [posId, r.articuloId] },
+    });
+    return res.json({ ok: true, ...r });
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch { }
+    if (e.status) return res.status(e.status).json({ ok: false, error: e.message });
+    console.error('[cambiarVinculo]', e.message);
     next(e);
   } finally {
     client.release();
