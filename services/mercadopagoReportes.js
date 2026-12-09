@@ -198,14 +198,16 @@ function analizar(filas) {
       const n = (vistos.get(base) || 0) + 1;
       vistos.set(base, n);
       const destinoCuenta = String(f.PAYOUT_BANK_ACCOUNT_NUMBER || f.BANK_ACCOUNT || '').trim();
-      const destinatario = String(f.COUNTERPART_NAME || f.PAYOUT_BANK_ACCOUNT_HOLDER || f.PAYER_NAME || '').replace(/\s+/g, ' ').trim();
+      const bancoDestino = String(f.PAYOUT_BANK_NAME || f.BANK_NAME || '').replace(/\s+/g, ' ').trim();
+      const destinatario = String(f.COUNTERPART_NAME || f.PAYOUT_BANK_ACCOUNT_HOLDER || f.PAYER_NAME || (bancoDestino ? `Cuenta en ${bancoDestino}` : '')).replace(/\s+/g, ' ').trim();
+      const doc = String(f.COUNTERPART_ID_NUMBER || f.PAYER_ID_NUMBER || '').replace(/\s+/g, '').trim();
       const ref = String(f.EXTERNAL_REFERENCE || '').trim();
       egresos.push({
         id: n > 1 ? `${base}:${n}` : base, origen: 'reporte', fecha, hora: horaDe(f.DATE),
         tipo: tipoEgreso(f.DESCRIPTION), detalle: String(f.DESCRIPTION || ''), imp: Math.round(debito * 100) / 100,
         cuenta: destinoCuenta, destinoCuenta: destinoCuenta || null,
         destinatario: destinatario && !/^(null|undefined|varios)$/i.test(destinatario) ? destinatario : null,
-        ref: ref || null, mpId: id || null,
+        doc: doc || null, ref: ref || null, mpId: id || null,
       });
     }
     if (num(f.NET_CREDIT_AMOUNT) > 0) {

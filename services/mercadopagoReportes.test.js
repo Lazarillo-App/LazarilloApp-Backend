@@ -113,4 +113,23 @@ test('salidas (#184): guarda destinoCuenta y destinatario sin perderlos y limpia
   const sinNombre = mp._pagoHechoAFila({ ...base, operation_type: 'money_transfer', description: 'Varios' }, 55);
   assert.strictEqual(sinNombre.destinatario, null);
   assert.strictEqual(sinNombre.detalle, 'Transferencia enviada');
+
+  // Salida con comercio en statement_descriptor + concepto en additional_info.items
+  const servicio = mp._pagoHechoAFila({
+    ...base, id: 9, operation_type: 'regular_payment', description: '',
+    statement_descriptor: 'EDENOR SA',
+    additional_info: { items: [{ title: 'Factura luz noviembre' }] },
+    point_of_interaction: { business_info: { sub_unit: 'bill_payment' } },
+  }, 55);
+  assert.strictEqual(servicio.destinatario, 'EDENOR SA');
+  assert.strictEqual(servicio.concepto, 'Factura luz noviembre');
+  assert.strictEqual(servicio.detalle, 'Factura luz noviembre');
+
+  // Salida a persona con motivo en metadata
+  const aPersona = mp._pagoHechoAFila({
+    ...base, id: 10, operation_type: 'money_transfer', description: 'Alquiler local',
+    point_of_interaction: { transaction_data: { bank_info: { collector: { account_holder_name: 'Maria Gomez' } } } },
+  }, 55);
+  assert.strictEqual(aPersona.destinatario, 'Maria Gomez');
+  assert.strictEqual(aPersona.concepto, 'Alquiler local');
 });

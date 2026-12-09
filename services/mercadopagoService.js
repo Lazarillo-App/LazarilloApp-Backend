@@ -494,23 +494,75 @@ function traerCobros(token, mpUserId, desde, hasta, opciones) {
   return buscarPagos(token, { 'collector.id': mpUserId }, desde, hasta, pagoAFila, opciones);
 }
 
-/** Destinatario de un pago o transferencia saliente (#184): datos bancarios del receptor o collector. */
+/** Destinatario de un pago o transferencia saliente (#184): datos bancarios, collector, comercio o statement_descriptor. */
 function nombreDestinatario(p) {
   const limpio = (x) => String(x || '').replace(/\s+/g, ' ').trim();
-  const bi = p.point_of_interaction?.transaction_data?.bank_info?.collector;
-  const col = p.collector;
+  const td = p.point_of_interaction?.transaction_data || {};
+  const bi = td.bank_info?.collector || {};
+  const col = p.collector || {};
+  const meta = p.metadata || {};
+  const stmt = limpio(p.statement_descriptor);
+  const stmtUtil = stmt && !/^(mercado\s*pago|mp\*?)$/i.test(stmt) ? stmt : '';
   const candidatos = [
-    bi?.account_holder_name,
-    bi?.long_name,
-    [col?.first_name, col?.last_name].filter(Boolean).join(' '),
-    col?.name,
-    col?.nickname,
-    col?.email,
+    bi.account_holder_name,
+    bi.long_name,
+    [col.first_name, col.last_name].filter(Boolean).join(' '),
+    col.name,
+    col.nickname,
+    td.merchant_name,
+    td.store_name,
+    td.pos_name,
+    meta.beneficiary_name,
+    meta.receiver_name,
+    meta.merchant_name,
+    meta.store_name,
+    p.order?.merchant_name,
+    stmtUtil,
+    col.email,
+    bi.bank_name ? `Cuenta en ${bi.bank_name}` : '',
   ];
   for (const c of candidatos) {
     const v = limpio(c);
-    if (v && !/^(null|undefined|varios)$/i.test(v)) return v;
+    if (v && !/^(null|undefined|varios|payment|payout)$/i.test(v)) return v;
   }
+  return '';
+}
+
+const SUBUNIT_SALIDA = {
+  bill_payment: 'Pago de servicio',
+  utility_payment: 'Pago de servicio',
+  cellphone_recharge: 'Recarga de celular',
+  qr: 'Compra con QR',
+  in_person: 'Compra presencial',
+  pos: 'Compra presencial',
+  transfers: 'Transferencia enviada',
+  money_transfer: 'Transferencia enviada',
+  subscriptions: 'Suscripción / débito automático',
+  taxes: 'Pago de impuestos',
+  card: 'Compra con tarjeta Mercado Pago',
+  prepaid_card: 'Compra con tarjeta Mercado Pago',
+};
+const OPTYPE_SALIDA = {
+  money_transfer: 'Transferencia enviada',
+  recurring_payment: 'Débito automático / suscripción',
+  cellphone_recharge: 'Recarga de celular',
+  pos_payment: 'Compra presencial / QR',
+  account_fund: 'Ingreso a cuenta',
+};
+
+/** Para qué es el pago saliente: ítems de la compra, descripción, motivo en metadata o tipo legible. */
+function conceptoPagoHecho(p) {
+  const limpio = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+  const util = (x) => {
+    const v = limpio(x);
+    return v && !/^(null|undefined|varios|payment|payout|money_transfer)$/i.test(v) ? v : '';
+  };
+  const items = Array.isArray(p.additional_info?.items) ? p.additional_info.items : [];
+  const deItems = items.map((i) => util(i?.title || i?.description)).filter(Boolean);
+  if (deItems.length) return deItems.slice(0, 3).join(' · ');
+  const meta = p.metadata || {};
+  const directos = [p.description, meta.reason, meta.motivo, meta.concept, meta.description, meta.service_name];
+  for (const d of directos) { const v = util(d); if (v) return v; }
   return '';
 }
 
@@ -541,14 +593,14 @@ function pagoHechoAFila(p, mpUserId) {
   const destinatario = nombreDestinatario(p);
   const destinoCuenta = cuentaDestinoDePago(p);
   const doc = docDestinatario(p);
-  const desc = String(p.description || '').trim();
-  const descUtil = desc && !/^varios$/i.test(desc) ? desc : '';
-  const detalle = descUtil
-    || destinatario
-    || (p.operation_type === 'money_transfer' ? 'Transferencia enviada' : 'Pago con Mercado Pago');
+  const concepto = conceptoPagoHecho(p);
+  const subUnit = String(p.point_of_interaction?.business_info?.sub_unit || p.point_of_interaction?.business_info?.unit || '').toLowerCase();
+  const tipoLegible = SUBUNIT_SALIDA[subUnit] || OPTYPE_SALIDA[p.operation_type] || 'Pago con Mercado Pago';
+  const detalle = concepto || destinatario || tipoLegible;
   return {
     id: `mpp${p.id}`, mpId: p.id, origen: 'pago', fecha: f.fecha, hora: f.hora,
     tipo: p.operation_type === 'money_transfer' ? 'Transferencia' : 'Pago', detalle,
+    concepto: concepto || (destinatario ? tipoLegible : null),
     destinatario: destinatario || null, destinoCuenta, doc,
     medio: TIPO_MEDIO[p.payment_type_id] || String(p.payment_type_id || ''), imp,
     ref: String(p.external_reference || '').trim() || null,
@@ -604,11 +656,20 @@ async function guardarEgresos(businessId, sucursal, desde, hasta, origen, nuevas
   const viejas = (await leerFuente(businessId, sucursal, 'egresos', db))
     .filter((x) => !(x.origen === origen && x.fecha >= desde && x.fecha <= hasta && deEsta(x)));
   // 17/11: un pago hecho desde la cuenta viene por la búsqueda de pagos (mpp<id>) y también en el reporte
-  // («payment» con el mismo id): queda el de la búsqueda, que trae a quién se pagó.
+  // («payment» con el mismo id): queda el de la búsqueda, que trae a quién se pagó, enriquecido con
+  // cuenta destino / destinatario del reporte si faltaban.
   const unidas = [...viejas, ...nuevas];
-  const deBusqueda = new Set(unidas.filter((x) => x.origen === 'pago').map((x) => String(x.id)));
+  const deBusqueda = new Map(unidas.filter((x) => x.origen === 'pago').map((x) => [String(x.id), x]));
   const todas = unidas
-    .filter((x) => !(x.origen === 'reporte' && x.mpId && /^payment$/i.test(String(x.detalle || '')) && deBusqueda.has(`mpp${x.mpId}`)))
+    .filter((x) => {
+      if (x.origen === 'reporte' && x.mpId && /^payment$/i.test(String(x.detalle || '')) && deBusqueda.has(`mpp${x.mpId}`)) {
+        const p = deBusqueda.get(`mpp${x.mpId}`);
+        if (x.destinoCuenta && !p.destinoCuenta) p.destinoCuenta = x.destinoCuenta;
+        if (x.destinatario && !p.destinatario) p.destinatario = x.destinatario;
+        return false;
+      }
+      return true;
+    })
     .sort((a, b) => `${a.fecha} ${a.hora || ''}`.localeCompare(`${b.fecha} ${b.hora || ''}`));
   await escribirFuente(businessId, sucursal, 'egresos', todas, `Mercado Pago ${desde} a ${hasta}`, db);
   return todas.length;
@@ -698,7 +759,7 @@ async function aplicarReporte(businessId, sucursal, desde, hasta, { tokenListo, 
 // mp_pagos (raw). Las filas que leen la conciliación y Movimientos bancarios (banco, egresos,
 // devoluciones) se arman desde ahí: sumar una columna = subir VERSION_FILAS y se rearman todas las
 // filas desde lo guardado, sin volver a pedirle nada a MP (mercadopagoDiario.js).
-const VERSION_FILAS = 5; // 5 (07/12): destinatario y cuenta destino en pagos hechos / salidas (#184). 4 (15/11): email del pagador. 3 (15/11): cada fila dice de qué cuenta de MP viene (varias cuentas por sucursal)
+const VERSION_FILAS = 6; // 6 (09/12): concepto/para qué + comercio/statement_descriptor/items en salidas. 5 (07/12): destinatario y cuenta destino (#184). 4 (15/11): email del pagador. 3 (15/11): cuenta de MP por fila
 const restarDiasIso = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
 
 /** Saca de lo que manda MP lo que pesa y no sirve (imágenes del QR). */
