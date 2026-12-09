@@ -87,9 +87,11 @@ async function contextoDe(req) {
   const conduce = rol === 'staff' ? await sectoresQueConduce(uid, bizId) : [];
   const jefe = conduce.length > 0;
   let misSectores = [];
+  let pantalla = false;
   if (rol === 'staff') {
     const sp = await getStaffPermisos(uid, bizId);
-    if (!jefe && !sp?.permisos?.es_cocina) fallar(403, 'no_es_cocina', 'Solo para el equipo de cocina');
+    pantalla = !!sp?.permisos?.es_pantalla_cocina;
+    if (!jefe && !pantalla && !sp?.permisos?.es_cocina) fallar(403, 'no_es_cocina', 'Solo para el equipo de cocina');
     const { rows } = await pool.query(
       `SELECT COALESCE(sector_ids, '{}'::int[]) AS s FROM user_assignments
         WHERE user_id = $1 AND scope_type = 'business' AND scope_id = $2 AND revoked_at IS NULL LIMIT 1`, [uid, bizId]);
@@ -97,7 +99,7 @@ async function contextoDe(req) {
   }
   if (!gestor && rol !== 'staff') fallar(403, 'forbidden');
   const suc = await resolverSucursal(bizId, req.query?.branchId ?? req.body?.branchId);
-  return { bizId, uid, rol, gestor, jefe, planifica: gestor || jefe, decide: gestor, misSectores, suc };
+  return { bizId, uid, rol, gestor, jefe, pantalla, planifica: gestor || jefe, decide: gestor, misSectores, suc };
 }
 
 /** ?branchId= → sucursal (null = la principal; la is_main también es la principal). Igual que RRHH:
@@ -156,7 +158,7 @@ async function contexto(req) {
   }
   const { rows: sectores } = await pool.query(`SELECT id, nombre, es_fijo FROM sectores WHERE business_id = $1 ORDER BY es_fijo DESC, nombre`, [c.bizId]);
   return {
-    uid: c.uid, rol: c.rol, jefe: c.jefe, planifica: c.planifica, decide: c.decide,
+    uid: c.uid, rol: c.rol, jefe: c.jefe, pantalla: c.pantalla, planifica: c.planifica, decide: c.decide,
     turnos: ts, equipo: await equipo(c.bizId), plazas: await plazas(c.bizId), sectores,
   };
 }
@@ -273,11 +275,15 @@ async function guardarElaborado(req) {
 const SELECT_TAREA = `
   SELECT t.*, tu.nombre AS turno, p.nombre AS plaza, p.sector_id AS plaza_sector_id,
          COALESCE(NULLIF(u.display_name, ''), NULLIF(u.name, ''), split_part(u.email, '@', 1)) AS responsable,
-         (SELECT COUNT(*) FROM produccion_eventos e WHERE e.tarea_id = t.id AND e.tipo = 'nota')::int AS notas
+         COALESCE(NULLIF(um.display_name, ''), NULLIF(um.name, ''), split_part(um.email, '@', 1)) AS marchada_por_nombre,
+         (SELECT COUNT(*) FROM produccion_eventos e WHERE e.tarea_id = t.id AND e.tipo = 'nota')::int AS notas,
+         (SELECT e.texto FROM produccion_eventos e WHERE e.tarea_id = t.id AND e.tipo = 'nota' ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AS ultima_nota,
+         (SELECT COUNT(*) FROM produccion_tarea_insumos x WHERE x.tarea_id = t.id AND x.cambio IS NOT NULL)::int AS cambios_count
     FROM produccion_tareas t
     LEFT JOIN produccion_turnos tu ON tu.id = t.turno_id
     LEFT JOIN plazas p ON p.id = t.plaza_id
-    LEFT JOIN app_users u ON u.id = t.responsable_user_id`;
+    LEFT JOIN app_users u ON u.id = t.responsable_user_id
+    LEFT JOIN app_users um ON um.id = t.marchada_por`;
 
 function formatoTarea(t, ahora = new Date()) {
   return {
@@ -288,13 +294,16 @@ function formatoTarea(t, ahora = new Date()) {
     plaza_id: t.plaza_id, plaza: t.plaza, sector_id: t.sector_id ?? t.plaza_sector_id ?? null,
     minutos_estimados: num(t.minutos_estimados), estado: t.estado,
     iniciada_at: t.iniciada_at, terminada_at: t.terminada_at, corriendo: !!t.corriendo_desde,
-    segundos: segundosHasta(t, ahora), rinde_real: num(t.rinde_real), cambios: t.cambios, notas: t.notas ?? 0, orden: t.orden,
+    segundos: segundosHasta(t, ahora), rinde_real: num(t.rinde_real), cambios: t.cambios,
+    cambios_count: t.cambios_count ?? 0, notas: t.notas ?? 0, ultima_nota: t.ultima_nota || null,
+    marchada_at: t.marchada_at || null, marchada_por: t.marchada_por ? Number(t.marchada_por) : null,
+    marchada_por_nombre: t.marchada_por_nombre || null, orden: t.orden,
   };
 }
 
-/** ¿El staff ve esta tarea? La suya, o sin responsable en una plaza/sector suyo. */
+/** ¿El staff ve esta tarea? La suya, o sin responsable en una plaza/sector suyo. Estación Cocina ve todas. */
 function staffVe(c, t) {
-  if (c.planifica) return true;
+  if (c.planifica || c.pantalla) return true;
   if (Number(t.responsable_user_id) === c.uid) return true;
   const sector = t.sector_id ?? t.plaza_sector_id;
   return !t.responsable_user_id && (sector == null || c.misSectores.includes(Number(sector)));
@@ -415,6 +424,7 @@ async function editarTarea(req) {
   const id = Number(req.params.id);
   const t = await cargarTarea(id, c.bizId);
   if (!t) fallar(404, 'tarea_no_encontrada');
+  if (c.pantalla && !c.planifica) fallar(403, 'forbidden', 'La estación de cocina no puede modificar tareas (requiere Jefe de cocina, Admin o Dueño)');
   if (!c.planifica && !esPropia(c, t)) fallar(403, 'forbidden', 'Solo quien la hizo, el jefe de cocina, el dueño o el admin');
   // Quien la hizo (sin ser jefe) solo corrige la fecha y quién la hizo (01/12/2026).
   const crudo = req.body || {};
@@ -461,6 +471,7 @@ async function borrarTarea(req) {
   const c = await contextoDe(req);
   const t = await cargarTarea(Number(req.params.id), c.bizId);
   if (!t) fallar(404, 'tarea_no_encontrada');
+  if (c.pantalla && !c.planifica) fallar(403, 'forbidden', 'La estación de cocina no puede eliminar tareas (requiere Jefe de cocina, Admin o Dueño)');
   if (!c.planifica && !esPropia(c, t)) fallar(403, 'forbidden', 'Solo quien la hizo, el jefe de cocina, el dueño o el admin');
   // Jefe / dueño / admin borran en cualquier estado (se cargó, se hizo o se cambió mal: usuaria
   // 21/11/2026). Borrada, deja de contar en Consumos y en el Panel; queda en el historial.
@@ -616,7 +627,13 @@ async function detalle(req) {
   }
   return {
     tarea: formatoTarea(t), insumos, eventos, receta, etiqueta,
-    puede: { ejecutar: puedeEjecutar(c, t), planificar: c.planifica, decidir: c.decide, corregir: c.planifica || esPropia(c, t) },
+    puede: {
+      ejecutar: puedeEjecutar(c, t),
+      planificar: c.planifica,
+      decidir: c.decide,
+      corregir: !c.pantalla && (c.planifica || esPropia(c, t)),
+      marchar: c.planifica || c.pantalla,
+    },
   };
 }
 function formatoInsumo(r) {
@@ -764,7 +781,29 @@ async function buscarInsumos(req) {
       ORDER BY (nombre ILIKE $2 || '%') DESC, nombre LIMIT 20`, [await bizInsumos(c.bizId), q]);
   return rows.map((r) => ({ id: Number(r.id), nombre: r.nombre, unidad: r.unidad_med }));
 }
-const puedeEjecutar = (c, t) => c.planifica || Number(t.responsable_user_id) === c.uid || (!t.responsable_user_id && staffVe(c, t));
+// Estación Cocina (pantalla fija) no ejecuta cronómetros ajenos: supervisa, marcha e imprime etiquetas.
+const puedeEjecutar = (c, t) => c.planifica || (!c.pantalla && (Number(t.responsable_user_id) === c.uid || (!t.responsable_user_id && staffVe(c, t))));
+
+/** Estación Cocina / Jefe / Admin / Dueño marca una tarea terminada como marchada/revisada (reversible). */
+async function marcharTarea(req) {
+  const c = await contextoDe(req);
+  if (!c.planifica && !c.pantalla) fallar(403, 'forbidden', 'Solo la estación de cocina, el jefe de cocina, el admin o el dueño pueden marchar');
+  const id = Number(req.params.id);
+  const t = await cargarTarea(id, c.bizId);
+  if (!t) fallar(404, 'tarea_no_encontrada');
+  if (t.estado !== 'hecha') fallar(409, 'debe_estar_hecha', 'Solo se pueden marchar tareas terminadas');
+  const marcar = req.body?.marchada !== false;
+  await pool.query(
+    `UPDATE produccion_tareas SET marchada_at = $2, marchada_por = $3, updated_at = NOW() WHERE id = $1 AND business_id = $4`,
+    [id, marcar ? new Date() : null, marcar ? c.uid : null, c.bizId]);
+  await evento(pool, id, c.uid, 'estado', marcar ? 'Marchó / revisó en cocina' : 'Desmarcó revisada en cocina');
+  const nueva = await cargarTarea(id, c.bizId);
+  if (marcar) {
+    avisarAbm(req, { businessId: c.bizId, type: 'produccion_marchada', title: `Producción marchada: ${t.titulo}`,
+      metadata: { tarea_id: id, fecha: formatoTarea(nueva).fecha } });
+  }
+  return { tarea: formatoTarea(nueva) };
+}
 
 async function evento(client, tareaId, uid, tipo, texto, metadata = {}) {
   await client.query(`INSERT INTO produccion_eventos (tarea_id, user_id, tipo, texto, metadata) VALUES ($1, $2, $3, $4, $5::jsonb)`,
@@ -1120,7 +1159,7 @@ function resumirPanel(tareas) {
 module.exports = {
   recetaCalculadora,
   ErrorProduccion, contexto, asignarAreas, escalar, guardarTurno, borrarTurno, elaborados, guardarElaborado,
-  listarTareas, crearTareas, editarTarea, borrarTarea, copiarSemana, detalle, accion,
+  listarTareas, crearTareas, editarTarea, borrarTarea, copiarSemana, detalle, accion, marcharTarea,
   editarInsumo, agregarInsumo, decidir, nota, cambiosPendientes, panel, buscarInsumos,
   _ctx: { contextoDe, fallar, exigir, fechaISO, sumarDias, lunesDe, bizInsumos, avisarCadenaSinEsperar },
   // puros (tests)

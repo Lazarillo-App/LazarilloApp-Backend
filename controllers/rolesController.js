@@ -4,7 +4,7 @@
 // tiene). Solo el dueño los crea, edita o borra. Se apoyan en el rol admin: Dueño y
 // Staff son fijos y no pasan por acá.
 const pool = require('../config/db');
-const { normalizarRol, SECCIONES, limpiarStaff, JEFE_DEFAULT, COCINERO_DEFAULT, administracionDefault } = require('../services/auth/permisos');
+const { normalizarRol, SECCIONES, limpiarStaff, JEFE_DEFAULT, COCINERO_DEFAULT, PANTALLA_COCINA_DEFAULT, administracionDefault } = require('../services/auth/permisos');
 
 const scopeDe = (req) => {
   const orgId = Number(req.business?.organization_id);
@@ -87,6 +87,14 @@ async function staffDe(scope) {
       `INSERT INTO app_custom_roles (${scope.col}, nombre, base_role, permisos_staff) VALUES ($1, 'Cocinero', 'staff', $2::jsonb)`,
       [scope.id, JSON.stringify(COCINERO_DEFAULT)]);
   }
+  const { rows: hayEstacion } = await pool.query(
+    `SELECT 1 FROM app_custom_roles WHERE ${scope.col} = $1 AND base_role = 'staff' AND NOT es_staff_base AND LOWER(TRIM(nombre)) IN ('estación cocina', 'estacion cocina') LIMIT 1`,
+    [scope.id]);
+  if (!hayEstacion.length) {
+    await pool.query(
+      `INSERT INTO app_custom_roles (${scope.col}, nombre, base_role, permisos_staff) VALUES ($1, 'Estación Cocina', 'staff', $2::jsonb)`,
+      [scope.id, JSON.stringify(PANTALLA_COCINA_DEFAULT)]);
+  }
   const { rows: base } = await pool.query(
     `SELECT permisos_staff FROM app_custom_roles WHERE ${scope.col} = $1 AND es_staff_base AND deleted_at IS NULL LIMIT 1`, [scope.id]);
   const { rows } = await pool.query(
@@ -101,7 +109,11 @@ async function staffDe(scope) {
     subroles: rows.map((r) => {
       const raw = r.permisos_staff && typeof r.permisos_staff === 'object' ? r.permisos_staff : {};
       const permisos = limpiarStaff(raw);
-      if (raw.es_cocina !== false && (permisos.aprobar_equipo || /^(jefe de cocina|cocinero)$/i.test(String(r.nombre || '').trim()))) {
+      if (raw.es_cocina !== false && (permisos.aprobar_equipo || permisos.es_pantalla_cocina || /^(jefe de cocina|cocinero|estaci[oó]n cocina)$/i.test(String(r.nombre || '').trim()))) {
+        permisos.es_cocina = true;
+      }
+      if (raw.es_pantalla_cocina !== false && /^estaci[oó]n cocina$/i.test(String(r.nombre || '').trim())) {
+        permisos.es_pantalla_cocina = true;
         permisos.es_cocina = true;
       }
       return { id: Number(r.id), nombre: r.nombre, permisos, personas: r.personas };

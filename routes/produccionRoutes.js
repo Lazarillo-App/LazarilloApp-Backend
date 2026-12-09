@@ -96,6 +96,7 @@ router.post('/tareas/:id/escalar', r(svc.escalar));
 router.post('/tareas/:id/insumos', r(svc.agregarInsumo));
 router.patch('/tareas/:id/insumos/:itemId', r(svc.editarInsumo));
 router.post('/tareas/:id/insumos/:itemId/decision', r(svc.decidir));
+router.post('/tareas/:id/marchar', r(svc.marcharTarea));
 router.post('/tareas/:id/:accion', r(svc.accion));
 
 module.exports = router;
