@@ -93,6 +93,30 @@ async function assertManagerOnScope(userId, scopeType, scopeId, res) {
     return role;
 }
 
+/**
+ * ¿El caller puede gestionar todos los roles del alcance (menos Dueño)?
+ * True para Dueño y para Administración del negocio (role='admin' sin rol a medida).
+ * Un admin con rol a medida (ej. Encargado/Cajero) queda limitado a gestionar Staff.
+ */
+async function puedeGestionarRolesEnAlcance(userId, callerRole, scopeType, scopeId) {
+    if (callerRole === 'owner') return true;
+    if (callerRole !== 'admin') return false;
+    const { rows } = await pool.query(
+        scopeType === 'organization'
+            ? `SELECT 1 FROM user_assignments
+                WHERE user_id = $1 AND scope_type = 'organization' AND scope_id = $2
+                  AND role = 'admin' AND custom_role_id IS NULL AND revoked_at IS NULL
+                LIMIT 1`
+            : `SELECT 1 FROM user_assignments ua
+                WHERE ua.user_id = $1 AND ua.role = 'admin' AND ua.custom_role_id IS NULL AND ua.revoked_at IS NULL
+                  AND ((ua.scope_type = 'business' AND ua.scope_id = $2)
+                    OR (ua.scope_type = 'organization' AND ua.scope_id = (SELECT organization_id FROM app_businesses WHERE id = $2)))
+                LIMIT 1`,
+        [userId, scopeId]
+    );
+    return rows.length > 0;
+}
+
 /* ════════════════════════════════════════════════════════════════════
    GET /api/team/members?scopeType=...&scopeId=...
    Lista asignaciones activas para un scope.
@@ -115,9 +139,10 @@ exports.listMembers = async (req, res, next) => {
             if (!callerRole) return res.status(403).json({ ok: false, error: 'forbidden' });
 
             const params = [scopeType, Number(scopeId)];
+            const esAdminFull = await puedeGestionarRolesEnAlcance(uid, callerRole, scopeType, Number(scopeId));
             let whereCallerScope = '';
-            if (callerRole === 'admin') {
-                // admin ve todo el Staff del alcance + los suyos + quienes él creó
+            if (callerRole === 'admin' && !esAdminFull) {
+                // admin con rol a medida ve todo el Staff del alcance + los suyos + quienes él creó
                 params.push(uid);
                 whereCallerScope = ` AND (ua.role = 'staff' OR ua.granted_by_user_id = $3 OR ua.user_id = $3)`;
             }
@@ -281,8 +306,9 @@ exports.listPendingInvitations = async (req, res, next) => {
         if (!callerRole) return;
 
         const params = [scopeType, Number(scopeId)];
+        const esAdminFull = await puedeGestionarRolesEnAlcance(uid, callerRole, scopeType, Number(scopeId));
         let whereCallerScope = '';
-        if (callerRole === 'admin') {
+        if (callerRole === 'admin' && !esAdminFull) {
             params.push(uid);
             whereCallerScope = ` AND (ua.role = 'staff' OR ua.granted_by_user_id = $3)`;
         }
@@ -441,11 +467,12 @@ exports.createInvitation = async (req, res, next) => {
         for (const s of scopes) {
             const r = await assertManagerOnScope(uid, s.scopeType, s.scopeId, res);
             if (!r) return;
+            const puedeRoles = await puedeGestionarRolesEnAlcance(uid, r, s.scopeType, s.scopeId);
             // Co-dueño: solo lo da otro dueño (Diego 12/11/2026).
             if (role === 'owner' && r !== 'owner') {
                 return res.status(403).json({ ok: false, error: 'only_owner_assigns_owner' });
             }
-            if (tocaRolMedida && r !== 'owner' && role !== 'staff') {
+            if (tocaRolMedida && !puedeRoles && role !== 'staff') {
                 return res.status(403).json({ ok: false, error: 'only_owner_assigns_roles' });
             }
             if (customRoleId != null) {
@@ -670,8 +697,9 @@ exports.resendInvitation = async (req, res, next) => {
         const callerRole = await assertManagerOnScope(uid, a.scope_type, a.scope_id, res);
         if (!callerRole) return;
 
-        // Admin puede reenviar a cualquier Staff del alcance o a quienes él invitó (BIGINT viene como string).
-        if (callerRole === 'admin' && a.role !== 'staff' && Number(a.granted_by_user_id) !== Number(uid)) {
+        const puedeRoles = await puedeGestionarRolesEnAlcance(uid, callerRole, a.scope_type, a.scope_id);
+        // Administración completa puede reenviar a cualquiera (no dueño); rol a medida solo Staff o propios.
+        if (callerRole === 'admin' && !puedeRoles && a.role !== 'staff' && Number(a.granted_by_user_id) !== Number(uid)) {
             return res.status(403).json({ ok: false, error: 'forbidden' });
         }
 
@@ -760,6 +788,8 @@ exports.updateAssignment = async (req, res, next) => {
         const callerRole = await assertManagerOnScope(uid, a.scope_type, a.scope_id, res);
         if (!callerRole) return;
 
+        const puedeRoles = await puedeGestionarRolesEnAlcance(uid, callerRole, a.scope_type, a.scope_id);
+
         // Dueños (Diego 12/11/2026): a un dueño solo lo toca otro dueño; el titular no se baja
         // (primero pasa la titularidad); dar el rol de dueño, solo un dueño.
         if (a.role === 'owner' && callerRole !== 'owner') {
@@ -771,16 +801,15 @@ exports.updateAssignment = async (req, res, next) => {
         if (role === 'owner' && a.role !== 'owner' && callerRole !== 'owner') {
             return res.status(403).json({ ok: false, error: 'only_owner_assigns_owner' });
         }
-        // Ajustes de un admin: solo el dueño (como los roles a medida); de un staff, también un admin.
+        // Ajustes de un admin: Dueño o Administración completa; de un staff, también cualquier admin.
         const rolParaAjustes = role != null ? role : a.role;
-        if (tocaAjustes && rolParaAjustes !== 'staff' && callerRole !== 'owner') {
+        if (tocaAjustes && rolParaAjustes !== 'staff' && !puedeRoles) {
             return res.status(403).json({ ok: false, error: 'only_owner_assigns_roles' });
         }
-        // Admin puede gestionar cualquier Staff del alcance (puesto/subrol, áreas, ajustes, alias),
-        // aunque lo haya invitado el dueño o haya entrado por QR. A otro Admin solo si él mismo lo creó.
-        // Nota: BIGINT en pg viene como string, por eso comparamos con Number().
+        // Administración completa puede gestionar a cualquier integrante (no dueño) del negocio.
+        // Un admin con rol a medida puede gestionar Staff y a quienes él creó (BIGINT viene como string).
         const mismoCreador = a.granted_by_user_id != null && Number(a.granted_by_user_id) === Number(uid);
-        if (callerRole === 'admin' && a.role !== 'staff' && !mismoCreador) {
+        if (callerRole === 'admin' && !puedeRoles && a.role !== 'staff' && !mismoCreador) {
             return res.status(403).json({ ok: false, error: 'forbidden' });
         }
 
@@ -804,14 +833,12 @@ exports.updateAssignment = async (req, res, next) => {
             }
         }
 
-        // Rol a medida: tiene que ser de la misma organización (o negocio) y solo va con admin.
-        // Solo el dueño los asigna (un admin no puede darse ni dar más permisos).
-        // Roles a medida de Administración: solo el dueño. Subroles de Staff: también un admin.
-        if (tocaRolMedida && callerRole !== 'owner' && finalRole !== 'staff') {
+        // Roles a medida de Administración: Dueño o Administración completa. Subroles de Staff: también cualquier admin.
+        if (tocaRolMedida && !puedeRoles && finalRole !== 'staff') {
             return res.status(403).json({ ok: false, error: 'only_owner_assigns_roles' });
         }
-        // Un admin no puede ascender a Administración completa a alguien que tiene rol a medida.
-        if (!tocaRolMedida && callerRole !== 'owner' && a.custom_role_id && role != null && role !== a.role) {
+        // Un admin con rol a medida no puede ascender a Administración completa a alguien que tiene rol a medida.
+        if (!tocaRolMedida && !puedeRoles && a.custom_role_id && role != null && role !== a.role) {
             return res.status(403).json({ ok: false, error: 'only_owner_assigns_roles' });
         }
         if (tocaRolMedida && customRoleId != null) {
@@ -941,7 +968,8 @@ exports.revokeAssignment = async (req, res, next) => {
         const callerRole = await assertManagerOnScope(uid, a.scope_type, a.scope_id, res);
         if (!callerRole) return;
 
-        if (callerRole === 'admin' && a.role !== 'staff' && Number(a.granted_by_user_id) !== Number(uid)) {
+        const puedeRoles = await puedeGestionarRolesEnAlcance(uid, callerRole, a.scope_type, a.scope_id);
+        if (callerRole === 'admin' && !puedeRoles && a.role !== 'staff' && Number(a.granted_by_user_id) !== Number(uid)) {
             return res.status(403).json({ ok: false, error: 'forbidden' });
         }
         if (a.role === 'owner' && callerRole !== 'owner') {

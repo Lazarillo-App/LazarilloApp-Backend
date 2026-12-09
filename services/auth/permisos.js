@@ -15,7 +15,7 @@ const ADMINISTRACION_DEFAULT = Object.freeze({
   secciones: Object.freeze(Object.fromEntries(SECCIONES.map((s) => [s, 'editar']))),
   ocultos: Object.freeze(['tarjeta.ventas', 'tarjeta.equilibrio', 'tarjeta.resultado', 'tabla.totales_rubro', 'tabla.ing_egr', 'tabla.dif_caja', 'tab.resultados']),
 });
-const administracionDefault = () => ({ rolId: null, nombre: 'Administración', porDefecto: true,
+const administracionDefault = () => ({ rolId: null, nombre: 'Administración', porDefecto: true, esAdministracion: true,
   secciones: { ...ADMINISTRACION_DEFAULT.secciones }, ocultos: [...ADMINISTRACION_DEFAULT.ocultos] });
 
 // ── Ajustes por persona (Diego 14/11/2026) ───────────────────────────────────────────────
@@ -66,7 +66,7 @@ function normalizarRol(row) {
     if (src[s] === 'ver' || src[s] === 'editar') secciones[s] = src[s];
   }
   const ocultos = Array.isArray(row.ocultos) ? row.ocultos.filter((x) => typeof x === 'string').slice(0, 200) : [];
-  return { rolId: Number(row.id), nombre: row.nombre, secciones, ocultos };
+  return { rolId: Number(row.id), nombre: row.nombre, esAdministracion: !!row.es_administracion, secciones, ocultos };
 }
 
 /** Permisos del usuario sobre el negocio, o null si no tiene límites.
@@ -80,6 +80,7 @@ async function getPermisos(userId, businessId, { sinAjustes = false } = {}) {
     WITH biz AS (SELECT id, owner_id, organization_id FROM app_businesses WHERE id = $2)
     SELECT ua.role, ua.scope_type,
            COALESCE(cr.id, base.id) AS id, COALESCE(cr.nombre, base.nombre) AS nombre,
+           COALESCE(cr.es_administracion, base.es_administracion, false) AS es_administracion,
            COALESCE(cr.secciones, base.secciones) AS secciones, COALESCE(cr.ocultos, base.ocultos) AS ocultos,
            (cr.id IS NULL AND base.id IS NULL) AS sin_limites, ua.permissions AS ajustes,
            (SELECT owner_id FROM biz) = $1 AS es_owner
