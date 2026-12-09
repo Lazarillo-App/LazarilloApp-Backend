@@ -10,6 +10,7 @@ const businesses = require('../controllers/businessController');
 const {
   listArticlesFromDB,
   listArticlesTreeFromDB,
+  listNuevos,
   salesSummaryFromDB,
   salesSeriesFromDB,
   syncNow,
@@ -193,6 +194,8 @@ router.post('/:id/maxi-refresh-menu', ensureFn('refreshMenu', refreshMenu));
 /* ───────── Catálogo (lecturas legacy) ───────── */
 router.get('/:id/articles', cacheJson(300), ensureFn('listArticlesFromDB', listArticlesFromDB));
 router.get('/:id/articles/tree', cacheJson(300), ensureFn('listArticlesTreeFromDB', listArticlesTreeFromDB));
+// «Nuevos» de Artículos e Insumos (Diego 07/12/2026): los últimos dados de alta, sin la carga inicial.
+router.get('/:id/nuevos', ensureFn('listNuevos', listNuevos));
 
 /* ───────── Ventas: export CSV ───────── */
 router.get(
@@ -558,11 +561,15 @@ router.post('/:id/articles/normalizar-nombres', blockStaffWrite, ensureFn('artAB
 // Padrino de Articulo: buscar artículo en Maxi para mapear (sin crear manual)
 router.get('/:id/articles/search-padrino', searchPadrino);
 
+// Artículos del POS sin vincular (para el código del POS de un artículo creado en Lazarillo)
+router.get('/:id/articles/pos-libres', ensureFn('artABM.posLibres', artABM.posLibres));
+
 // Datos completos de un artículo para el modal de edición (código, nombre_original)
 router.get('/:id/articles/:articleId', ensureFn('artABM.obtenerArticulo', artABM.obtenerArticulo));
 
 // Editar artículo (manual o agregar equivalencia externa)
 router.patch('/:id/articles/:articleId', blockStaffWrite, ensureFn('artABM.actualizarArticulo', artABM.actualizarArticulo));
+router.post('/:id/articles/:articleId/vinculo', blockStaffWrite, ensureFn('artABM.cambiarVinculo', artABM.cambiarVinculo));
 
 // Editar Insumo (manual o agregar equivalencia externa)
 router.put('/:id/articles/clasificacion', blockStaffWrite, ensureFn('artABM.asignarClasificacion', artABM.asignarClasificacion));

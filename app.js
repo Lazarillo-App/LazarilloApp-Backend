@@ -70,6 +70,7 @@ const branchAccessRoutes = require('./routes/branchAccessRoutes');
 const accessRequestsByIdRoutes = require('./routes/accessRequestsByIdRoutes');
 const publicAccessRoutes = require('./routes/publicAccessRoutes');
 const publicDemoRoutes = require('./routes/publicDemoRoutes');
+const publicLandingRoutes = require('./routes/publicLandingRoutes');
 const recetaProposalsRoutes = require('./routes/recetaProposalsRoutes');
 const maxiPriceListsRoutes = require('./routes/maxiPriceListsRoutes');
 const teamRoutes = require('./routes/teamRoutes');
@@ -173,6 +174,7 @@ app.use('/api/access', accessRoutes);
 app.use('/api/public/access', publicAccessRoutes);
 // Pedido de demo de la landing (sin auth).
 app.use('/api/public/demo', publicDemoRoutes);
+app.use('/api/public/landing', publicLandingRoutes); // logos de «Ya lo usan»
 // Pantallas de TV de las plazas (sin login: token propio de la TV, solo lectura de su plaza).
 app.use('/api/public/pantalla', publicPantallaRoutes);
 

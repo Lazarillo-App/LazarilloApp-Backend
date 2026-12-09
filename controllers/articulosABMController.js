@@ -205,9 +205,7 @@ exports.crearArticulo = async (req, res, next) => {
     // ID negativo secuencial para artículos manuales (no interfiere con IDs de Maxi)
     // Usamos FOR UPDATE para evitar race conditions y buscamos globalmente (no solo por biz)
     const { rows: minRows } = await client.query(
-      `SELECT COALESCE(MIN(id), 0) - 1 AS next_id
-         FROM app_articles
-        WHERE id < 0`
+      `SELECT LEAST(COALESCE((SELECT MIN(id) FROM app_articles WHERE id < 0), 0), COALESCE((SELECT MIN(articulo_id) FROM maxi_articles WHERE articulo_id < 0), 0), COALESCE((SELECT MIN(manual_id_old) FROM manual_reconciliations), 0)) - 1 AS next_id /* nunca reusar un id ya vinculado y borrado */`
     );
     const newId = Math.min(minRows[0].next_id, -1);
     console.log('[crearArticulo] newId calculado:', newId);
@@ -364,6 +362,35 @@ exports.crearArticulo = async (req, res, next) => {
 // ─────────────────────────────────────────────────────────────
 // GET /:id/articles/:articleId — datos completos para el modal de edición
 // (código, nombre_original) que el objeto de fila de la tabla no siempre trae.
+// Artículos del POS para vincular a uno creado en Lazarillo (Diego 07/12/2026): los que todavía no
+// tienen receta ni vienen de una vinculación, del código más nuevo al más viejo (el que se acaba de
+// dar de alta en el POS queda arriba). ?q= busca por código (empieza con) o por nombre.
+exports.posLibres = async (req, res, next) => {
+  const bizId = getBusinessId(req);
+  if (!Number.isFinite(bizId)) return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
+  try {
+    const storageBizId = await resolveStorageBizId(bizId);
+    const q = String(req.query.q || '').trim();
+    const vals = [storageBizId];
+    let filtro = '';
+    if (/^\d+$/.test(q)) { vals.push(`${q}%`); filtro = `AND ma.articulo_id::text LIKE $2`; }
+    else if (q) { vals.push(`%${q}%`); filtro = `AND (ma.nombre ILIKE $2 OR ma.nombre_maxi ILIKE $2)`; }
+    const { rows } = await pool.query(
+      `SELECT ma.articulo_id AS id, ma.nombre, ma.subrubro AS rubro, ma.precio
+         FROM maxi_articles ma
+        WHERE ma.business_id = $1 AND ma.articulo_id > 0 ${filtro}
+          AND NOT EXISTS (SELECT 1 FROM recetas r WHERE r.business_id = ma.business_id AND r.article_id = ma.articulo_id)
+          AND NOT EXISTS (SELECT 1 FROM manual_reconciliations mr
+                           WHERE mr.business_id = ma.business_id AND mr.maxi_id_new = ma.articulo_id AND mr.status = 'done'
+                             AND mr.reverted_at IS NULL)
+        ORDER BY ma.articulo_id DESC
+        LIMIT 60`,
+      vals
+    );
+    return res.json({ ok: true, articulos: rows });
+  } catch (e) { return next(e); }
+};
+
 exports.obtenerArticulo = async (req, res, next) => {
   const bizId = getBusinessId(req);
   const articleId = Number(req.params.articleId);
@@ -376,6 +403,7 @@ exports.obtenerArticulo = async (req, res, next) => {
       const { rows } = await pool.query(
         `SELECT id, name AS nombre, rubro, subrubro, price AS precio, codigo,
                 nombre_original, NULLIF(TRIM(props->>'codigo_externo'), '') AS codigo_pos,
+                (props->>'nombre_del_pos')::boolean AS nombre_del_pos,
                 NULLIF(TRIM(props->>'descripc'), '') AS descripcion_original,
                 NULLIF(TRIM(props->>'descripcion'), '') AS descripcion_propia
            FROM app_articles WHERE id = $1 AND business_id = $2`,
@@ -414,6 +442,14 @@ exports.obtenerArticulo = async (req, res, next) => {
       }
     } catch (_) { /* sin réplica: queda la del sync */ }
     rows[0].descripcion = rows[0].descripcion_propia ?? rows[0].descripcion_original ?? null;
+    // Si vino de vincular un artículo de Lazarillo, la ficha deja cambiar o deshacer el vínculo (Diego 08/12/2026).
+    const { rows: vin } = await pool.query(
+      `SELECT manual_id_old, nombre, resolved_at FROM manual_reconciliations
+        WHERE business_id = $1 AND maxi_id_new = $2 AND status = 'done' AND reverted_at IS NULL
+        ORDER BY resolved_at DESC NULLS LAST, id DESC LIMIT 1`,
+      [storageBizId, articleId]
+    );
+    if (vin[0]) rows[0].vinculo = { lazarilloId: vin[0].manual_id_old, nombre: vin[0].nombre, fecha: vin[0].resolved_at };
     return res.json({ ok: true, articulo: rows[0] });
   } catch (e) {
     console.error('[obtenerArticulo]', e.message);
@@ -428,7 +464,7 @@ exports.actualizarArticulo = async (req, res, next) => {
     return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
   }
 
-  const { nombre, rubro, subrubro, precio, codigoExterno } = req.body || {};
+  const { nombre, rubro, subrubro, precio, codigoExterno, nombreDelPos } = req.body || {};
   // Descripción propia (Lazarillo). undefined = no se toca; '' o null = se
   // borra y vuelve a usarse la de MaxiRest.
   const tocaDescripcion = Object.prototype.hasOwnProperty.call(req.body || {}, 'descripcion');
@@ -568,6 +604,9 @@ exports.actualizarArticulo = async (req, res, next) => {
       props.sku = skuFinal;
       props.codigo_externo = codigoExterno.trim();
       props.sin_equivalencia = false;
+      // ¿Al vincularse se llama como en el POS o como se lo nombró en Lazarillo? (Diego 07/12/2026).
+      // Se guarda en el manual: la vinculación puede pasar ahora o cuando el artículo llegue del POS.
+      if (typeof nombreDelPos === 'boolean') props.nombre_del_pos = nombreDelPos;
       sets.push(`props = $${pi++}`);
       vals.push(JSON.stringify(props));
     }
@@ -644,6 +683,49 @@ exports.actualizarArticulo = async (req, res, next) => {
   } catch (e) {
     try { await client.query('ROLLBACK'); } catch { }
     console.error('[actualizarArticulo]', e.message);
+    next(e);
+  } finally {
+    client.release();
+  }
+};
+
+// ─────────────────────────────────────────────────────────────
+// POST /businesses/:id/articles/:articleId/vinculo — cambiar o deshacer la vinculación de un
+// artículo creado en Lazarillo con uno del POS (Diego 08/12/2026: «me puedo equivocar en la
+// vinculación y ahí no hay vuelta atrás»).
+// Body: { accion: 'cambiar', codigo } | { accion: 'desvincular' }
+// ─────────────────────────────────────────────────────────────
+exports.cambiarVinculo = async (req, res, next) => {
+  const bizId = getBusinessId(req);
+  const posId = Number(req.params.articleId);
+  const { accion, codigo } = req.body || {};
+  if (!Number.isFinite(bizId) || !(posId > 0) || !['cambiar', 'desvincular'].includes(accion)) {
+    return res.status(400).json({ ok: false, error: 'Parámetros inválidos' });
+  }
+  const storageBizId = await resolveStorageBizId(bizId);
+  const svc = require('../services/manualReconciliation');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r = accion === 'cambiar'
+      ? await svc.cambiarVinculo(client, storageBizId, posId, Number(String(codigo || '').trim()))
+      : await svc.desvincular(client, storageBizId, posId);
+    await client.query('COMMIT');
+    invalidateCacheForBiz(bizId);
+    if (storageBizId !== bizId) invalidateCacheForBiz(storageBizId);
+    avisarAlEquipoSinEsperar({
+      businessId: bizId, actorUserId: req.user?.id, type: 'articulo_move',
+      title: accion === 'cambiar' ? `Vínculo cambiado: ${r.nombre}` : `Desvinculado del POS: ${r.nombre}`,
+      message: accion === 'cambiar'
+        ? `Código del POS ${posId} → ${r.articuloId} (receta y agrupación pasan al nuevo)`
+        : `Vuelve a ser ${r.sku}; el ${posId} queda como lo trae el POS`,
+      metadata: { kind: 'articulo_move', scope: 'articulo', ids: [posId, r.articuloId] },
+    });
+    return res.json({ ok: true, ...r });
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch { }
+    if (e.status) return res.status(e.status).json({ ok: false, error: e.message });
+    console.error('[cambiarVinculo]', e.message);
     next(e);
   } finally {
     client.release();

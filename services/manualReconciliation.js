@@ -31,7 +31,7 @@ const pool = require('../config/db');
 
 function normKey(s) {
   return String(s || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // saca tildes/diacríticos
+    .normalize('NFD').replace(/\p{M}/gu, '') // saca tildes/diacríticos
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
@@ -51,7 +51,8 @@ function matchKey({ nombre, categoria, subrubro }) {
 async function findMatches(client, bizId) {
   const { rows } = await client.query(
     `SELECT ma.articulo_id, ma.nombre, ma.categoria, ma.subrubro, ma.precio,
-            aa.props->>'codigo_externo' AS codigo_externo
+            aa.props->>'codigo_externo' AS codigo_externo,
+            (aa.props ? 'desvinculado_de') AS desvinculado
        FROM maxi_articles ma
        LEFT JOIN app_articles aa ON aa.id = ma.articulo_id AND aa.business_id = ma.business_id
       WHERE ma.business_id = $1`,
@@ -80,6 +81,8 @@ async function findMatches(client, bizId) {
       const exacto = positivesByCodigo.get(codigo);
       return { manual: m, candidates: exacto ? [exacto] : [] };
     }
+    // Desvinculado a mano (Diego 08/12/2026): solo se vuelve a vincular cargándole un código.
+    if (m.desvinculado) return { manual: m, candidates: [] };
     return { manual: m, candidates: positivesByKey.get(matchKey(m)) || [] };
   });
 }
@@ -96,7 +99,9 @@ async function findMatches(client, bizId) {
  * en el mismo grupo/lista/scope), gana lo del manual (porque es lo que el
  * usuario cargó). Borramos primero la fila del positivo, después UPDATE.
  */
-async function applyReconciliation(client, bizId, manualId, maxiId) {
+// Pasa lo cargado en Lazarillo (receta, agrupaciones, listas, precio) de un artículo a otro.
+// Lo usan la vinculación (manual → POS) y el cambio o deshacer de un vínculo (Diego 08/12/2026).
+async function moverReferencias(client, bizId, manualId, maxiId) {
   // 1) recetas — UNIQUE (article_id, business_id)
   await client.query(
     `DELETE FROM recetas WHERE article_id = $1 AND business_id = $2`,
@@ -196,6 +201,53 @@ async function applyReconciliation(client, bizId, manualId, maxiId) {
     );
   }
 
+  // 6b) Si el manual estaba en una agrupación de verdad, el del POS sale de «Sin agrupación»
+  //     (si no, queda en las dos: Diego 07/12/2026, «sigue estando el que está en Sin agrupación»).
+  const { rows: nomAgs } = await client.query(
+    `SELECT LOWER(TRIM(nombre)) AS n FROM agrupaciones WHERE id = ANY($1::int[])`,
+    [[...ags, ...agsLegacy].map((a) => a.id)]
+  );
+  const SIN_AGRUP = ['sin agrupacion', 'sin agrupación', 'sin agrupar', 'sin grupo'];
+  const ESPECIALES = [...SIN_AGRUP, 'todo', 'discontinuados', 'descontinuados'];
+  if (nomAgs.some((a) => !ESPECIALES.includes(a.n))) {
+    await client.query(
+      `UPDATE agrupaciones
+          SET articulos = (SELECT COALESCE(jsonb_agg(x), '[]'::jsonb) FROM jsonb_array_elements(articulos) x
+                            WHERE (x->>'id') IS DISTINCT FROM ($2::int)::text),
+              updated_at = NOW()
+        WHERE business_id = $1 AND LOWER(TRIM(nombre)) = ANY($3::text[])
+          AND articulos @> jsonb_build_array(jsonb_build_object('id', $2::int))`,
+      [bizId, maxiId, SIN_AGRUP]
+    );
+  }
+
+}
+
+async function applyReconciliation(client, bizId, manualId, maxiId) {
+  await moverReferencias(client, bizId, manualId, maxiId);
+
+  // 6c) El del POS toma el nombre, rubro y subrubro que se cargaron en Lazarillo (Diego 07/12/2026:
+  //     «el 1565 tuvo que quedar donde estaba el L-1284»; el POS lo traía «briche ribswich» y con el
+  //     rubro en mayúsculas, y salía en otro grupo). El kit no los pisa: respeta lo editado acá
+  //     (compara contra nombre_maxi, categoria_maxi y subrubro_maxi).
+  //     Salvo que al cargar el código se haya elegido el nombre del POS (props.nombre_del_pos,
+  //     Diego 07/12/2026: muchas veces se crea en Lazarillo con un nombre para costear y en el POS
+  //     se da de alta con el definitivo).
+  await client.query(
+    `UPDATE maxi_articles p
+        SET nombre    = CASE WHEN (SELECT (aa.props->>'nombre_del_pos')::boolean FROM app_articles aa
+                                    WHERE aa.id = $2 AND aa.business_id = $1) IS TRUE
+                             THEN p.nombre
+                             ELSE COALESCE(NULLIF(btrim(m.nombre), ''), p.nombre) END,
+            categoria = COALESCE(NULLIF(btrim(m.categoria), ''), p.categoria),
+            subrubro  = COALESCE(NULLIF(btrim(m.subrubro), ''), p.subrubro),
+            updated_at = NOW()
+       FROM maxi_articles m
+      WHERE p.business_id = $1 AND p.articulo_id = $3
+        AND m.business_id = $1 AND m.articulo_id = $2`,
+    [bizId, manualId, maxiId]
+  );
+
   // 7) Borrar el manual de maxi_articles y app_articles
   //    (el posID ya existe en ambas, traído por el sync de Maxi)
   await client.query(
@@ -226,15 +278,9 @@ async function reconcileManualsAfterSync(bizId) {
     for (const { manual, candidates } of matches) {
       const manualId = Number(manual.articulo_id);
 
-      // Si ya hay un 'done' previo para este manual_id, saltar (no debería
-      // pasar porque el manual ya no existiría, pero por las dudas).
-      const { rows: doneRows } = await client.query(
-        `SELECT id FROM manual_reconciliations
-          WHERE business_id = $1 AND manual_id_old = $2 AND status = 'done'
-          LIMIT 1`,
-        [bizId, manualId]
-      );
-      if (doneRows.length) continue;
+      // Un 'done' viejo con este mismo id no frena: si el manual sigue existiendo es porque es otro
+      // artículo que reusó el id (antes se tomaba MIN(id)-1 y el id del vinculado volvía a salir).
+      // Pasó con L-1284 «Brioche Ribswich» (Diego 07/12/2026): tenía el Cód. del POS y no se vinculaba.
 
       // ¿Hay un 'pending' previo para este manual? Lo reciclamos en vez de duplicar.
       const { rows: pendingRows } = await client.query(
@@ -338,7 +384,146 @@ async function reconcileManualsAfterSync(bizId) {
   return summary;
 }
 
+
+// ───────────────────────────────────────────────────────────────────────
+// Cambiar o deshacer un vínculo (Diego 08/12/2026: «me puedo equivocar en la vinculación y ahí
+// no hay vuelta atrás»). El artículo del POS vinculado por error vuelve a quedar como lo trae
+// el POS; lo cargado en Lazarillo pasa al artículo correcto o vuelve a un artículo de Lazarillo.
+// Las ventas ya cargadas no se mueven: son de ese código del POS.
+// ───────────────────────────────────────────────────────────────────────
+const SIN_AGRUPACION = ['sin agrupacion', 'sin agrupación', 'sin agrupar', 'sin grupo'];
+const normNombre = (x) => String(x || '').trim().toLowerCase();
+
+async function vinculoDe(client, bizId, posId) {
+  const { rows } = await client.query(
+    `SELECT * FROM manual_reconciliations
+      WHERE business_id = $1 AND maxi_id_new = $2 AND status = 'done' AND reverted_at IS NULL
+      ORDER BY resolved_at DESC NULLS LAST, id DESC LIMIT 1`,
+    [bizId, posId]
+  );
+  return rows[0] || null;
+}
+
+// El del POS vuelve a como lo trae el POS (nombre, rubro) y, si no quedó en ninguna agrupación, a «Sin agrupación».
+async function devolverAlPos(client, bizId, posId) {
+  await client.query(
+    `UPDATE maxi_articles
+        SET nombre = COALESCE(NULLIF(btrim(nombre_maxi), ''), nombre),
+            categoria = COALESCE(NULLIF(btrim(categoria_maxi), ''), categoria),
+            subrubro = COALESCE(NULLIF(btrim(subrubro_maxi), ''), subrubro),
+            updated_at = NOW()
+      WHERE business_id = $1 AND articulo_id = $2`,
+    [bizId, posId]
+  );
+  const { rows } = await client.query(
+    `SELECT 1 FROM agrupaciones
+      WHERE business_id = $1 AND articulos @> jsonb_build_array(jsonb_build_object('id', $2::int)) LIMIT 1`,
+    [bizId, posId]
+  );
+  if (!rows.length) {
+    await client.query(
+      `UPDATE agrupaciones SET articulos = COALESCE(articulos, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('id', $2::int)),
+              updated_at = NOW()
+        WHERE id = (SELECT id FROM agrupaciones WHERE business_id = $1 AND LOWER(TRIM(nombre)) = ANY($3::text[])
+                     ORDER BY id LIMIT 1)`,
+      [bizId, posId, SIN_AGRUPACION]
+    );
+  }
+}
+
+function errorVinculo(msg, status = 409) { const e = new Error(msg); e.status = status; return e; }
+
+async function cambiarVinculo(client, bizId, posId, nuevoId) {
+  const v = await vinculoDe(client, bizId, posId);
+  if (!v) throw errorVinculo('Este artículo no viene de una vinculación: su código es el del POS.');
+  if (!Number.isFinite(nuevoId) || nuevoId <= 0 || nuevoId === posId) throw errorVinculo('Código del POS inválido', 400);
+  const { rows: [nuevo] } = await client.query(
+    `SELECT articulo_id, nombre, precio FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2`, [bizId, nuevoId]);
+  if (!nuevo) throw errorVinculo(`El código ${nuevoId} todavía no llegó del POS.`);
+  const { rows: ocupado } = await client.query(
+    `SELECT 1 FROM recetas WHERE business_id = $1 AND article_id = $2
+     UNION ALL SELECT 1 FROM manual_reconciliations
+      WHERE business_id = $1 AND maxi_id_new = $2 AND status = 'done' AND reverted_at IS NULL LIMIT 1`,
+    [bizId, nuevoId]);
+  if (ocupado.length) throw errorVinculo(`El código ${nuevoId} ya tiene receta o está vinculado a otro artículo.`);
+  const { rows: [viejo] } = await client.query(
+    `SELECT nombre, nombre_maxi, categoria, subrubro FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2`,
+    [bizId, posId]);
+  // Si el vinculado usaba el nombre del POS, el nuevo también; si no, lleva el nombre de Lazarillo.
+  const usaNombrePos = normNombre(viejo?.nombre) === normNombre(viejo?.nombre_maxi);
+  await moverReferencias(client, bizId, posId, nuevoId);
+  await client.query(
+    `UPDATE maxi_articles
+        SET nombre = CASE WHEN $3::boolean THEN nombre ELSE COALESCE(NULLIF(btrim($4), ''), nombre) END,
+            categoria = COALESCE(NULLIF(btrim($5), ''), categoria),
+            subrubro = COALESCE(NULLIF(btrim($6), ''), subrubro),
+            updated_at = NOW()
+      WHERE business_id = $1 AND articulo_id = $2`,
+    [bizId, nuevoId, usaNombrePos, viejo?.nombre, viejo?.categoria, viejo?.subrubro]);
+  await devolverAlPos(client, bizId, posId);
+  await client.query(`UPDATE manual_reconciliations SET reverted_at = NOW() WHERE id = $1`, [v.id]);
+  await client.query(
+    `INSERT INTO manual_reconciliations
+       (business_id, manual_id_old, maxi_id_new, nombre, rubro, subrubro, precio_manual, precio_maxi, status, mode, resolved_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'done', 'cambio', NOW())`,
+    [bizId, v.manual_id_old, nuevoId, v.nombre, v.rubro, v.subrubro, v.precio_manual, nuevo.precio]);
+  return { articuloId: nuevoId, nombre: usaNombrePos ? nuevo.nombre : (viejo?.nombre || nuevo.nombre) };
+}
+
+async function idCategoria(client, rubro, subrubro) {
+  let categoriaId = null; let subrubroId = 1;
+  if (!rubro) return { categoriaId, subrubroId };
+  const { rows: c } = await client.query(`SELECT id FROM categorias WHERE nombre = $1`, [rubro]);
+  categoriaId = c[0]?.id ?? (await client.query(`INSERT INTO categorias (nombre) VALUES ($1) RETURNING id`, [rubro])).rows[0].id;
+  if (subrubro) {
+    const { rows: sr } = await client.query(`SELECT id FROM subrubros WHERE categoria_id = $1 AND nombre = $2`, [categoriaId, subrubro]);
+    subrubroId = sr[0]?.id ?? (await client.query(
+      `INSERT INTO subrubros (categoria_id, nombre) VALUES ($1, $2) RETURNING id`, [categoriaId, subrubro])).rows[0].id;
+  }
+  return { categoriaId, subrubroId };
+}
+
+async function desvincular(client, bizId, posId) {
+  const v = await vinculoDe(client, bizId, posId);
+  if (!v) throw errorVinculo('Este artículo no viene de una vinculación: su código es el del POS.');
+  const { rows: [pos] } = await client.query(
+    `SELECT nombre, categoria, subrubro, precio FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2`,
+    [bizId, posId]);
+  // Vuelve con su número de Lazarillo si está libre (nunca se reusa: crearArticulo los saltea).
+  let manualId = Number(v.manual_id_old);
+  const { rows: usado } = await client.query(
+    `SELECT 1 FROM app_articles WHERE id = $1 UNION ALL SELECT 1 FROM maxi_articles WHERE articulo_id = $1 LIMIT 1`, [manualId]);
+  if (usado.length || !(manualId < 0)) {
+    const { rows: m } = await client.query(
+      `SELECT LEAST(COALESCE((SELECT MIN(id) FROM app_articles WHERE id < 0), 0), COALESCE((SELECT MIN(articulo_id) FROM maxi_articles WHERE articulo_id < 0), 0), COALESCE((SELECT MIN(manual_id_old) FROM manual_reconciliations), 0)) - 1 AS next_id`);
+    manualId = Math.min(Number(m[0].next_id), -1);
+  }
+  const nombre = String(v.nombre || pos?.nombre || '').trim() || `Artículo ${posId}`;
+  const rubroUi = pos?.subrubro || null;      // en maxi_articles, subrubro DB = Rubro de la pantalla
+  const subrubroUi = pos?.categoria || null;  // y categoria DB = Subrubro
+  const precio = v.precio_manual ?? pos?.precio ?? 0;
+  const { categoriaId, subrubroId } = await idCategoria(client, rubroUi, subrubroUi);
+  const sku = `L${String(Math.abs(manualId)).padStart(3, '0')}`;
+  await client.query(
+    `INSERT INTO app_articles (id, business_id, name, rubro, subrubro, node_type, price, categoria_id, subrubro_id, props, codigo, updated_at)
+     VALUES ($1, $2, $3, $4, $5, 'item', $6, $7, $8, $9, $10, NOW())`,
+    [manualId, bizId, nombre, rubroUi, subrubroUi, precio, categoriaId, subrubroId,
+     JSON.stringify({ origen: 'manual', sku, codigo_externo: null, sin_equivalencia: true, desvinculado_de: posId }), sku]);
+  await client.query(
+    `INSERT INTO maxi_articles (business_id, articulo_id, nombre, categoria, subrubro, precio, costo, raw, origen, upload_batch_id, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, 0, '{}'::jsonb, 'manual', $7, NOW())`,
+    [bizId, manualId, nombre, pos?.categoria || null, pos?.subrubro || null, precio, `desvinculado-${new Date().toISOString().slice(0, 10)}`]);
+  await moverReferencias(client, bizId, posId, manualId);
+  await devolverAlPos(client, bizId, posId);
+  await client.query(`UPDATE manual_reconciliations SET reverted_at = NOW() WHERE id = $1`, [v.id]);
+  return { articuloId: manualId, nombre, sku };
+}
+
 module.exports = {
+  vinculoDe,
+  cambiarVinculo,
+  desvincular,
+  moverReferencias,
   // Públicos
   reconcileManualsAfterSync,
   applyReconciliation,

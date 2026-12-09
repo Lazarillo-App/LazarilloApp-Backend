@@ -1,0 +1,28 @@
+[
+  {
+    "clave": "2026-12-07-manual-uso-insumo",
+    "tipo": "manual_capitulo",
+    "id": "donde-se-usa-un-insumo",
+    "grupo": "Recetas",
+    "titulo": "Dónde se usa un insumo",
+    "resumen": "La pestaña Uso de un insumo muestra en qué recetas está, con cuánto y con qué observación. Desde ahí lo reemplazás, le cambiás la merma o discontinuás las recetas que ya no van.",
+    "orden": 31,
+    "secciones": [
+      {
+        "id": "la-lista",
+        "titulo": "La lista de recetas",
+        "texto": "Abrí el insumo y tocá la pestaña **Uso**. Arriba están las **recetas activas**: código, nombre, cuánto lleva y la merma. Debajo del nombre aparece la **observación** que tiene el insumo en esa receta (por ejemplo «labiado» o «2 soperas»), para que sepas cómo se usa antes de reemplazarlo. Las recetas de artículos o elaborados **discontinuados** van aparte, abajo, en «Discontinuadas»: tocás el título para verlas."
+      },
+      {
+        "id": "discontinuar",
+        "titulo": "Discontinuar recetas desde acá",
+        "texto": "Tildá una o varias recetas activas y tocá **Discontinuar**. El artículo pasa a la agrupación **Discontinuados** (y el elaborado, a los insumos discontinuados); deja de aparecer entre los activos y lo podés reactivar cuando quieras desde su menú ⋮. Queda el aviso en la campanita."
+      },
+      {
+        "id": "reemplazar",
+        "titulo": "Reemplazar o quitar",
+        "texto": "**Reemplazar insumo** lo cambia por otro en las recetas que elijas. Con el tacho lo sacás de una receta, o de varias tildadas a la vez. La cantidad se corrige tocándola."
+      }
+    ]
+  }
+]
