@@ -70,7 +70,7 @@ function limpiarItems(x) {
 }
 
 async function leerConModelo(contenidoUsuario) {
-  if (!process.env.ANTHROPIC_API_KEY) return { error: 'El lector de listas no está configurado en este servidor.' };
+  if (!process.env.ANTHROPIC_API_KEY) return { error: 'No pude leer los precios de la lista. Probá pegando el texto (un producto por renglón, con su precio).' };
   const resp = await fetch(ANTHROPIC_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
@@ -87,6 +87,57 @@ async function leerConModelo(contenidoUsuario) {
   return { proveedor: json.proveedor ? String(json.proveedor).slice(0, 80) : null, items: limpiarItems(json) };
 }
 
+// ── Lectura GRATIS por reglas (sin IA) ──
+// Sirve para lo que se pega de WhatsApp, Excel/CSV y lo que el navegador saca de un PDF o una foto
+// (pdf.js / OCR, como el lector de comprobantes). La IA queda solo para cuando esto no encuentra nada.
+const NUM = '\\d+(?:[.,]\\d+)?';
+const aNum = (t) => Number(String(t).replace(',', '.'));
+const UNI_RX = '(kg|kgs|kilos?|k|grs?|g|gramos?|lts?|litros?|l|cc|ml|u|un|unid(?:ades)?)';
+function contenidoDe(t) {
+  let m = t.match(new RegExp(`(\\d+)\\s*x\\s*(${NUM})\\s*${UNI_RX}\\b`, 'i')); // 12 x 1 L
+  if (m) { const u = UNIDAD(m[3]); if (u) return { contenido: Number(m[1]) * aNum(m[2]) * u.f, unidad: u.base }; }
+  m = t.match(new RegExp(`(${NUM})\\s*${UNI_RX}\\b`, 'i')); // 25 kg, 750cc, 3,5 kg
+  if (m) { const u = UNIDAD(m[2]); if (u) return { contenido: aNum(m[1]) * u.f, unidad: u.base }; }
+  m = t.match(/\bx\s*(\d+)\b/i); // maple x30, x12
+  if (m) return { contenido: Number(m[1]), unidad: 'u' };
+  if (/\bmaple\b/i.test(t)) return { contenido: 30, unidad: 'u' };
+  if (/\bdocena\b/i.test(t)) return { contenido: 12, unidad: 'u' };
+  if (/(x|por|el)\s*(kg|kilo)\b/i.test(t)) return { contenido: 1, unidad: 'kg' };
+  if (/(x|por|el)\s*(lt|litro)\b/i.test(t)) return { contenido: 1, unidad: 'l' };
+  return { contenido: null, unidad: null };
+}
+const ivaDe = (t) => (/(\+\s*iva|m[aá]s\s*iva|sin\s*iva|\bneto\b)/i.test(t) ? false
+  : /(iva\s*incl|c\/\s*iva|con\s*iva|precio\s*final)/i.test(t) ? true : null);
+
+function leerPorReglas(texto, esPlanilla = false) {
+  const lineas = String(texto || '').split(/\r?\n/).map((l) => (esPlanilla ? l.replace(/,/g, ' | ') : l)).filter((l) => l.trim());
+  const ivaGeneral = lineas.slice(0, 5).map(ivaDe).find((v) => v != null) ?? null;
+  const items = [];
+  for (const l of lineas) {
+    if (/\b(total|subtotal|flete|env[ií]o|descuento|saldo)\b/i.test(l)) continue;
+    // Precio: el último número con $; si no hay $, el último número de 50 o más que no sea un contenido.
+    const conPeso = [...l.matchAll(/\$\s*(\d{1,3}(?:[.\s]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/g)];
+    let crudo = conPeso.length ? conPeso[conPeso.length - 1][1] : null;
+    if (!crudo) {
+      const nums = [...l.matchAll(/(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\s*(kg|kgs|k|g|gr|grs|l|lt|lts|cc|ml|u|un|x|%)\b)/gi)];
+      const ult = nums.reverse().find((m) => num(m[1].replace(/\.(?=\d{3}(\D|$))/g, '')) >= 50);
+      crudo = ult ? ult[1] : null;
+    }
+    if (!crudo) continue;
+    // «5.400» y «5 400» son miles; «5,40» o «5.40» es decimal.
+    const limpio = crudo.replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '');
+    const precio = num(limpio);
+    if (!precio || precio < 10) continue;
+    const sinPrecio = l.replace(crudo, ' ').replace(/\$/g, ' ');
+    const producto = sinPrecio.replace(/[|.…_*·:;]+/g, ' ').replace(/\+\s*iva/ig, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if ((producto.match(/[a-záéíóúñ]/gi) || []).length < 3) continue;
+    const c = contenidoDe(sinPrecio);
+    const iva = ivaDe(l) ?? ivaGeneral;
+    items.push({ producto, buscar: '', presentacion: null, contenido: c.contenido, unidad: c.unidad, precio: Math.round(precio * 100) / 100, iva });
+  }
+  return items.slice(0, 200);
+}
+
 // Excel/CSV → texto (cada hoja como CSV), para que el modelo lea columnas sin importar el formato.
 function planillaATexto(buf) {
   const wb = XLSX.read(buf, { type: 'buffer' });
@@ -95,7 +146,12 @@ function planillaATexto(buf) {
 
 async function leerLista(body) {
   const texto = String(body?.texto || '').trim();
-  if (texto) return leerConModelo([{ type: 'text', text: `Lista:\n${texto.slice(0, MAX_TEXTO)}\n\nSolo el JSON.` }]);
+  // Primero gratis: reglas sobre el texto (pegado, o sacado de la foto/PDF en el navegador).
+  if (texto) {
+    const items = leerPorReglas(texto);
+    if (items.length) return { proveedor: null, items, como: 'reglas' };
+  }
+  if (texto && !body?.archivo) return leerConModelo([{ type: 'text', text: `Lista:\n${texto.slice(0, MAX_TEXTO)}\n\nSolo el JSON.` }]);
   const mime = String(body?.mime || '').toLowerCase();
   const nombre = String(body?.nombre || '').toLowerCase();
   const b64 = String(body?.archivo || '').replace(/^data:[^,]*,/, '');
@@ -110,7 +166,10 @@ async function leerLista(body) {
   }
   if (MIMES_PLANILLA.test(mime) || /\.(xlsx?|csv|txt)$/.test(nombre)) {
     let t;
-    try { t = planillaATexto(buf); } catch { t = buf.toString('utf8'); }
+    let csv = true;
+    try { t = planillaATexto(buf); } catch { t = buf.toString('utf8'); csv = /\.csv$/.test(nombre); }
+    const items = leerPorReglas(t, csv);
+    if (items.length) return { proveedor: null, items, como: 'reglas' };
     return leerConModelo([{ type: 'text', text: `Lista (planilla):\n${t.slice(0, MAX_TEXTO)}\n\nSolo el JSON.` }]);
   }
   return { error: 'Ese tipo de archivo no se puede leer. Subí una foto, un PDF, un Excel o pegá el texto.' };
@@ -127,28 +186,34 @@ const UNIDAD = (u) => {
   return null;
 };
 
+const VACIAS = new Set(['del', 'los', 'las', 'por', 'con', 'sin', 'para', 'kgs', 'kilo', 'kilos', 'grs', 'lts', 'litro', 'litros', 'unid', 'unidad', 'unidades',
+  'bolsa', 'caja', 'bidon', 'pack', 'paquete', 'fardo', 'botella', 'lata', 'pote', 'balde', 'maple', 'docena', 'bulto', 'precio', 'iva', 'mas', 'neto', 'final', 'blanco', 'blanca']);
 function mejorInsumo(item, insumos) {
-  const principales = sinTildes(item.buscar).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 3);
+  const deModelo = !!item.buscar;
+  const principales = sinTildes(item.buscar || item.producto).split(/[^a-z0-9ñ]+/)
+    .filter((w) => w.length >= 3 && !/\d/.test(w) && !VACIAS.has(w)).slice(0, deModelo ? 3 : 5);
   if (!principales.length) return null;
   // Las palabras del producto tal como vino (marca, variedad) suman poco, solo para desempatar.
   const extras = sinTildes(item.producto).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 3 && !principales.includes(w));
   const palabras = [...principales, ...extras];
-  const factor = palabras.map((_, i) => (i === 0 ? 1.5 : i < principales.length ? 1 : 0.3));
+  const factor = palabras.map((_, i) => (i === 0 && deModelo ? 1.5 : i < principales.length ? 1 : 0.3));
   const tokens = insumos.map((ins) => sinTildes(ins.nombre).split(/[^a-z0-9ñ]+/).filter(Boolean));
   const literal = (w, ts) => ts.some((t) => t.startsWith(w) || (w.length >= 4 && t.length >= 4 && w.startsWith(t)));
   // Una palabra que está en muchos insumos («queso», «aceite») pesa menos que una que está en pocos
   // («cheddar», «girasol»): así «queso cheddar» encuentra CHEDDAR aunque no diga queso.
   const peso = palabras.map((w) => 1 / (1 + tokens.filter((ts) => literal(w, ts)).length));
+  // Una palabra que no está en ningún insumo («perita», «roja») no cuenta en contra.
+  const pesoTotal = peso.slice(0, principales.length).filter((p) => p < 1).reduce((a, b) => a + b, 0);
   let mejor = null;
   insumos.forEach((ins, k) => {
-    let puntos = 0; let ok = 0; let okP = 0;
+    let puntos = 0; let ok = 0; let okP = 0; let pesoOk = 0;
     palabras.forEach((w, i) => {
       const d = literal(w, tokens[k]) ? 0 : lejania(w, ins.nombre);
-      if (d != null) { ok += 1; puntos += factor[i] * (peso[i] * (1 - d * 0.25) + 0.05 + (tokens[k].includes(w) ? 0.1 : 0)); if (i < principales.length) okP += 1; }
+      if (d != null) { ok += 1; puntos += factor[i] * (peso[i] * (1 - d * 0.25) + 0.05 + (tokens[k].includes(w) ? 0.1 : 0)); if (i < principales.length) { okP += 1; pesoOk += peso[i]; } }
     });
     if (!okP) return;
     const puntaje = puntos - tokens[k].length * 0.003;
-    if (!mejor || puntaje > mejor.puntaje) mejor = { ins, puntaje, completo: okP === principales.length };
+    if (!mejor || puntaje > mejor.puntaje) mejor = { ins, puntaje, completo: okP === principales.length || (!deModelo && pesoOk >= 0.6 * pesoTotal) };
   });
   return mejor;
 }
@@ -251,4 +316,4 @@ async function analizar(req) {
   };
 }
 
-module.exports = { analizar: responder(analizar), mejorInsumo, limpiarItems, UNIDAD, sonido };
+module.exports = { analizar: responder(analizar), mejorInsumo, limpiarItems, leerPorReglas, UNIDAD, sonido };
