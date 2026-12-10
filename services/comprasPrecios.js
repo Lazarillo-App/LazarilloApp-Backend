@@ -1,0 +1,222 @@
+// services/comprasPrecios.js
+//
+// Compras › «¿Cuánto pago?» (Diego 10/12/2026): buscar un insumo desde el celular y ver cuánto se
+// paga, en el negocio actual y en los otros negocios de la organización que el usuario puede ver.
+//
+// Nada está atado a un POS: lee las compras ya cargadas en Lazarillo (purchase_items, que llenan
+// MaxiRest, los CSV, Fudo y la carga de facturas del Panel). Los insumos son de la organización
+// (viven en el negocio principal); cada compra guarda el negocio donde se hizo.
+//
+// Precio = lo que se pagó por unidad base del insumo, con o sin impuestos según Configuración ›
+// Insumos (mismo criterio que el costo). Si el insumo tiene envase (maestro del POS o envases de
+// Lazarillo), también por envase: «Mapl» de 30 huevos. Las bonificaciones en $0 no cuentan.
+// Solo lectura: no escribe nada, así que no lleva aviso a Notificaciones.
+'use strict';
+
+const pool = require('../config/db');
+const { getConImpuestos, importeSql } = require('./precioCosteoInsumos');
+const { leerFactoresEnvase } = require('./gestion/facturas/puente-costos');
+
+const DIAS_HISTORIA = 400;
+const BASE_PROVEEDOR_PANEL = 9000000000;
+
+// Negocios de la organización del negocio activo que el usuario puede abrir (mismo criterio que
+// GET /businesses: dueño, asignaciones por negocio u organización, y soporte para super usuarios).
+async function negociosVisibles(userId, activoId) {
+  const { rows } = await pool.query(
+    `WITH org AS (SELECT organization_id FROM app_businesses WHERE id = $2),
+     propios AS (
+       SELECT b.id FROM app_businesses b WHERE b.owner_id = $1
+       UNION SELECT ub.business_id FROM user_businesses ub WHERE ub.user_id = $1
+       UNION SELECT ua.scope_id FROM user_assignments ua
+              WHERE ua.user_id = $1 AND ua.scope_type = 'business' AND ua.revoked_at IS NULL
+       UNION SELECT b.id FROM user_assignments ua JOIN app_businesses b ON b.organization_id = ua.scope_id
+              WHERE ua.user_id = $1 AND ua.scope_type = 'organization' AND ua.revoked_at IS NULL
+       UNION SELECT b.id FROM app_businesses b
+               JOIN organizations o ON o.id = b.organization_id AND o.soporte_activo
+               JOIN app_users u ON u.id = $1 AND u.es_superusuario
+     )
+     SELECT b.id, b.name, b.organization_id
+       FROM app_businesses b JOIN org ON org.organization_id = b.organization_id
+      WHERE b.id = $2 OR b.id IN (SELECT id FROM propios)
+      ORDER BY (b.id = $2) DESC, lower(b.name)`,
+    [userId, activoId]
+  );
+  return rows;
+}
+
+// Envase con el que se compra: el primero del maestro (o el de Lazarillo). Sin envase: null.
+function envaseDe(factores, codigo) {
+  const envases = factores.get(Number(codigo));
+  if (!envases || !envases.size) return null;
+  const [nombre, factor] = [...envases.entries()][0];
+  return factor > 0 && factor !== 1 ? { nombre, factor } : null;
+}
+
+async function contexto(req) {
+  const principalId = Number(req.business?.id);
+  const activoId = Number(req._insumosResolvedFrom || principalId);
+  if (!principalId || !activoId) return { error: 'negocio_requerido' };
+  const negocios = await negociosVisibles(req.user?.id, activoId);
+  if (!negocios.length) return { error: 'sin_acceso' };
+  const conImp = await getConImpuestos(activoId);
+  const client = await pool.connect();
+  let factores;
+  try { factores = await leerFactoresEnvase(client, activoId, negocios[0].organization_id); }
+  catch { factores = new Map(); }
+  finally { client.release(); }
+  return { principalId, activoId, negocios, ids: negocios.map((n) => Number(n.id)), conImp, factores };
+}
+
+const n = (v) => (v == null ? null : Number(v));
+
+// GET /api/insumos/precios-compra?q=huevo&orden=recientes|subas
+async function buscar(req) {
+  const ctx = await contexto(req);
+  if (ctx.error) return { status: ctx.error === 'sin_acceso' ? 403 : 400, body: { ok: false, error: ctx.error } };
+  const q = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
+  const orden = req.query.orden === 'subas' ? 'subas' : 'recientes';
+  const imp = importeSql('pi', ctx.conImp);
+  const { rows } = await pool.query(
+    `WITH ins AS (
+       SELECT i.id, i.nombre, i.unidad_med, i.codigo_maxi FROM insumos i
+        WHERE i.business_id = $1 AND COALESCE(i.estado, 'activo') <> 'discontinuado'
+          AND NOT COALESCE(i.es_elaborado, false)
+          AND ($4 = '' OR unaccent(lower(i.nombre)) LIKE '%' || unaccent($4) || '%')
+     ), c AS (
+       SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit
+         FROM purchase_items pi JOIN ins ON ins.id = pi.insumo_id
+        WHERE pi.business_id = ANY($2::int[]) AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
+          AND pi.fecha >= CURRENT_DATE - ${DIAS_HISTORIA}
+     ), ult AS (
+       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit FROM c WHERE business_id = $3
+        ORDER BY insumo_id, fecha DESC, id DESC
+     ), ant AS (
+       SELECT DISTINCT ON (c.insumo_id) c.insumo_id, c.unit FROM c JOIN ult u ON u.insumo_id = c.insumo_id
+        WHERE c.business_id = $3 AND c.fecha <= u.fecha - 30 ORDER BY c.insumo_id, c.fecha DESC, c.id DESC
+     ), otros AS (
+       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit FROM c WHERE business_id <> $3
+        ORDER BY insumo_id, fecha DESC, id DESC
+     )
+     SELECT ins.id, ins.nombre, ins.unidad_med, ins.codigo_maxi,
+            ult.fecha, ult.unit, ant.unit AS unit_antes, otros.fecha AS otros_fecha, otros.unit AS otros_unit
+       FROM ins
+       LEFT JOIN ult ON ult.insumo_id = ins.id
+       LEFT JOIN ant ON ant.insumo_id = ins.id
+       LEFT JOIN otros ON otros.insumo_id = ins.id
+      WHERE (ult.insumo_id IS NOT NULL OR otros.insumo_id IS NOT NULL)
+        AND ($4 <> '' OR ult.fecha >= CURRENT_DATE - 90)
+      ORDER BY ${orden === 'subas'
+        ? '(ult.unit / NULLIF(ant.unit, 0)) DESC NULLS LAST, ult.fecha DESC'
+        : 'ult.fecha DESC NULLS LAST, otros.fecha DESC NULLS LAST, ins.nombre'}
+      LIMIT 60`,
+    [ctx.principalId, ctx.ids, ctx.activoId, q]
+  );
+  const insumos = rows.map((r) => {
+    const env = envaseDe(ctx.factores, r.codigo_maxi);
+    const f = env?.factor || 1;
+    const unit = n(r.unit);
+    const antes = n(r.unit_antes);
+    return {
+      id: Number(r.id), nombre: r.nombre, unidad: r.unidad_med || null, envase: env,
+      fecha: r.fecha, precio: unit != null ? unit * f : null,
+      variacion: unit && antes ? unit / antes - 1 : null,
+      otros: r.otros_unit != null ? { fecha: r.otros_fecha, precio: n(r.otros_unit) * f } : null,
+    };
+  });
+  return {
+    status: 200,
+    body: { ok: true, negocioId: ctx.activoId, conImpuestos: ctx.conImp, otrosNegocios: ctx.negocios.length - 1, insumos },
+  };
+}
+
+// GET /api/insumos/:id/precios-compra — ficha: por negocio, la última compra, los meses y las compras.
+async function ficha(req) {
+  const ctx = await contexto(req);
+  if (ctx.error) return { status: ctx.error === 'sin_acceso' ? 403 : 400, body: { ok: false, error: ctx.error } };
+  const insumoId = Number(req.params.id);
+  if (!Number.isInteger(insumoId) || insumoId <= 0) return { status: 400, body: { ok: false, error: 'insumo_invalido' } };
+  const { rows: ins } = await pool.query(
+    `SELECT id, nombre, unidad_med, codigo_maxi FROM insumos WHERE id = $1 AND business_id = $2`,
+    [insumoId, ctx.principalId]
+  );
+  if (!ins[0]) return { status: 404, body: { ok: false, error: 'insumo_no_encontrado' } };
+  const imp = importeSql('pi', ctx.conImp);
+  const { rows } = await pool.query(
+    `SELECT pi.business_id, pi.fecha, pi.cantidad, ${imp} AS importe, ${imp} / pi.cantidad AS unit,
+            p.proveedor_id, split_part(p.factura_key, '~', 1) AS comprobante
+       FROM purchase_items pi
+       LEFT JOIN purchases p ON p.id = pi.purchase_id AND p.business_id = pi.business_id
+      WHERE pi.insumo_id = $1 AND pi.business_id = ANY($2::int[])
+        AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
+        AND pi.fecha >= CURRENT_DATE - ${DIAS_HISTORIA}
+      ORDER BY pi.fecha DESC, pi.id DESC`,
+    [insumoId, ctx.ids]
+  );
+  // Nombres de proveedor: maestro de la organización (códigos del POS y los «L<n>» del Panel).
+  const codigos = [...new Set(rows.map((r) => r.proveedor_id).filter((v) => v != null).map((v) => {
+    const k = Number(v);
+    return k >= BASE_PROVEEDOR_PANEL ? `L${k - BASE_PROVEEDOR_PANEL}` : String(k);
+  }))];
+  const nombres = new Map();
+  if (codigos.length) {
+    const { rows: pv } = await pool.query(
+      `SELECT codigo::text AS codigo, nombre FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = ANY($2::text[])`,
+      [ctx.negocios[0].organization_id, codigos]
+    );
+    for (const p of pv) nombres.set(p.codigo, p.nombre);
+  }
+  const proveedorDe = (v) => {
+    if (v == null) return null;
+    const k = Number(v);
+    return nombres.get(k >= BASE_PROVEEDOR_PANEL ? `L${k - BASE_PROVEEDOR_PANEL}` : String(k)) || null;
+  };
+
+  const env = envaseDe(ctx.factores, ins[0].codigo_maxi);
+  const f = env?.factor || 1;
+  const negocios = ctx.negocios.map((b) => {
+    const suyas = rows.filter((r) => Number(r.business_id) === Number(b.id));
+    const meses = new Map();
+    for (const r of suyas) {
+      const k = new Date(r.fecha).toISOString().slice(0, 7);
+      const m = meses.get(k) || { importe: 0, cantidad: 0 };
+      m.importe += Number(r.importe); m.cantidad += Number(r.cantidad);
+      meses.set(k, m);
+    }
+    const ult = suyas[0];
+    return {
+      id: Number(b.id), nombre: b.name, actual: Number(b.id) === ctx.activoId,
+      ultima: ult ? {
+        fecha: ult.fecha, precio: Number(ult.unit) * f, cantidad: Number(ult.cantidad) / f,
+        importe: Number(ult.importe), proveedor: proveedorDe(ult.proveedor_id),
+      } : null,
+      // Precio de cada mes = lo pagado ÷ lo comprado (ponderado), los últimos 12 meses.
+      meses: [...meses.entries()].sort(([a], [b2]) => a.localeCompare(b2)).slice(-12)
+        .map(([mes, m]) => ({ mes, precio: m.cantidad ? (m.importe / m.cantidad) * f : null })),
+      compras: suyas.slice(0, 20).map((r) => ({
+        fecha: r.fecha, cantidad: Number(r.cantidad) / f, precio: Number(r.unit) * f,
+        importe: Number(r.importe), proveedor: proveedorDe(r.proveedor_id), comprobante: r.comprobante || null,
+      })),
+    };
+  });
+  return {
+    status: 200,
+    body: {
+      ok: true, conImpuestos: ctx.conImp,
+      insumo: { id: insumoId, nombre: ins[0].nombre, unidad: ins[0].unidad_med || null, envase: env },
+      negocios,
+    },
+  };
+}
+
+const responder = (fn) => async (req, res) => {
+  try {
+    const r = await fn(req);
+    res.status(r.status).json(r.body);
+  } catch (e) {
+    console.error('[comprasPrecios]', e.message);
+    res.status(500).json({ ok: false, error: 'No se pudieron leer los precios de compra' });
+  }
+};
+
+module.exports = { buscar: responder(buscar), ficha: responder(ficha), envaseDe };

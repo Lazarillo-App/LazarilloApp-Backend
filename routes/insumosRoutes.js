@@ -17,6 +17,12 @@ const A = require('../services/avisosInsumos');
 router.get('/tree-view', ctrl.getTreeView);
 router.get('/stats', ctrl.getStats);
 
+/* ================== COMPRAS › ¿CUÁNTO PAGO? (Diego 10/12/2026) ================== */
+// Precio de compra de los insumos en este negocio y en los otros de la organización (solo lectura).
+const comprasPrecios = require('../services/comprasPrecios');
+router.get('/precios-compra', comprasPrecios.buscar);
+router.get('/:id/precios-compra', comprasPrecios.ficha);
+
 /* ================== Maxi: INSUMOS ================== */
 router.post('/maxi-sync', ctrl.syncFromMaxi);
 router.get('/maxi', ctrl.listarMaxi);

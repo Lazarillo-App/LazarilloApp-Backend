@@ -321,4 +321,6 @@ module.exports = {
   pasarFacturaACostos, sacarFacturaDeCostos, sacarMaxirestDeCostos, armarFacturasCosteo, proveedorNumerico, claveDesdeComprobante, BASE_PROVEEDOR_PANEL,
   // Para db/scripts/gestion-facturas-viejas-a-costos.js (prueba de solo lectura).
   resolverBizInsumos, mapaInsumos, facturaAplica,
+  // Compras › ¿Cuánto pago? (services/comprasPrecios.js): precio por envase.
+  leerFactoresEnvase,
 };

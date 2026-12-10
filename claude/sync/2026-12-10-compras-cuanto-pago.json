@@ -1,0 +1,34 @@
+[
+  {
+    "clave": "2026-12-10-manual-compras-cuanto-pago",
+    "tipo": "manual_capitulo",
+    "id": "compras-cuanto-pago",
+    "grupo": "Recetas",
+    "titulo": "Compras: ¿cuánto pago?",
+    "resumen": "Buscá un insumo y mirá cuánto lo pagaste en la última compra, cómo viene mes a mes y cuánto lo pagan tus otros negocios. Pensado para el celular.",
+    "guia_id": "compras",
+    "orden": 32,
+    "secciones": [
+      {
+        "id": "buscar",
+        "titulo": "Buscar un insumo",
+        "texto": "Entrá a **Compras** desde el menú ☰ (grupo Rentabilidad). Escribí parte del nombre en el buscador, por ejemplo «huevo». Sin buscar nada ves lo que compraste en los últimos 90 días: **Recientes** ordena por la compra más nueva y **Más subieron** pone arriba los que más aumentaron contra la compra de hace un mes o más."
+      },
+      {
+        "id": "precio",
+        "titulo": "El precio que ves",
+        "texto": "Es lo que pagaste en la **última compra**, por la unidad en la que comprás: si el insumo tiene envase (un maple de 30 huevos, una caja de 12), el precio va por envase; si no, por su unidad (kg, litro, unidad). Lleva impuestos o no según **Configuración › Insumos** (el mismo criterio que el costo de las recetas). Las unidades que vienen bonificadas en $ 0 no cuentan. Los datos salen de las compras que ya están en Lazarillo: las que manda tu POS y las facturas que cargás vos."
+      },
+      {
+        "id": "ficha",
+        "titulo": "La ficha del insumo",
+        "texto": "Tocá un insumo para ver su ficha: el precio de la última compra con la fecha, la cantidad, el total y el proveedor; un gráfico con el precio de cada mes (lo pagado en el mes dividido lo comprado); y las últimas compras de este negocio."
+      },
+      {
+        "id": "otros-negocios",
+        "titulo": "En tus otros negocios",
+        "texto": "Debajo aparece cuánto lo pagó cada uno de tus otros negocios de la misma organización, con la diferencia contra este. Solo se muestran los negocios que vos podés abrir. Si un negocio no lo compra, lo dice."
+      }
+    ]
+  }
+]
