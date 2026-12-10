@@ -70,6 +70,58 @@ async function contexto(req) {
 
 const n = (v) => (v == null ? null : Number(v));
 
+// Búsqueda tolerante (Diego 10/12/2026: buscó «Huivo» desde el celu y no encontró los huevos).
+// Si la búsqueda literal no trae nada, se compara por cómo suena y con hasta 1-2 letras de diferencia:
+// «huivo», «huebo», «quezo», «ceboya» encuentran HUEVOS, QUESO, CEBOLLA.
+const sinTildes = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+function sonido(t) {
+  return sinTildes(t)
+    .replace(/h/g, '').replace(/v/g, 'b').replace(/z/g, 's').replace(/ll/g, 'y')
+    .replace(/c([ei])/g, 's$1').replace(/qu/g, 'k').replace(/c/g, 'k').replace(/w/g, 'u')
+    .replace(/(.)\1+/g, '$1');
+}
+function distancia(a, b) {
+  const m = a.length; const k = b.length;
+  let prev = Array.from({ length: k + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= k; j += 1) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[k];
+}
+// Cuán lejos está una palabra buscada de alguna palabra del nombre (entera o su comienzo). null = no se parece.
+function lejania(palabra, nombre) {
+  const p = sonido(palabra);
+  if (p.length < 3) return null;
+  const largo = sinTildes(palabra).length;
+  const tope = largo <= 4 ? 1 : 2;
+  let mejor = null;
+  for (const w of sinTildes(nombre).split(/[^a-z0-9ñ]+/).filter(Boolean).map(sonido)) {
+    const d = Math.min(distancia(p, w), distancia(p, w.slice(0, p.length)) + 0.1);
+    if (d <= tope && (mejor == null || d < mejor)) mejor = d;
+  }
+  return mejor;
+}
+function parecidos(q, filas) {
+  const palabras = sinTildes(q).split(/\s+/).filter((w) => w.length >= 3);
+  if (!palabras.length) return [];
+  const cand = filas.map((r) => {
+    let total = 0;
+    for (const w of palabras) {
+      const d = lejania(w, r.nombre);
+      if (d == null) return null;
+      total += d;
+    }
+    return { r, total };
+  }).filter(Boolean).sort((a, b) => a.total - b.total);
+  // Solo los más parecidos: con «huivo» sale HUEVOS y no HUESO ni CEBO.
+  const corte = cand.length ? cand[0].total + 0.5 : 0;
+  return cand.filter((x) => x.total <= corte).slice(0, 20).map((x) => x.r);
+}
+
 // GET /api/insumos/precios-compra?q=huevo&orden=recientes|subas
 async function buscar(req) {
   const ctx = await contexto(req);
@@ -77,12 +129,12 @@ async function buscar(req) {
   const q = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
   const orden = req.query.orden === 'subas' ? 'subas' : 'recientes';
   const imp = importeSql('pi', ctx.conImp);
-  const { rows } = await pool.query(
+  const consultar = (texto) => pool.query(
     `WITH ins AS (
        SELECT i.id, i.nombre, i.unidad_med, i.codigo_maxi FROM insumos i
         WHERE i.business_id = $1 AND COALESCE(i.estado, 'activo') <> 'discontinuado'
           AND NOT COALESCE(i.es_elaborado, false)
-          AND ($4 = '' OR unaccent(lower(i.nombre)) LIKE '%' || unaccent($4) || '%')
+          AND ($4 = '' OR $5 OR unaccent(lower(i.nombre)) LIKE '%' || unaccent($4) || '%')
      ), c AS (
        SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit
          FROM purchase_items pi JOIN ins ON ins.id = pi.insumo_id
@@ -105,13 +157,20 @@ async function buscar(req) {
        LEFT JOIN ant ON ant.insumo_id = ins.id
        LEFT JOIN otros ON otros.insumo_id = ins.id
       WHERE (ult.insumo_id IS NOT NULL OR otros.insumo_id IS NOT NULL)
-        AND ($4 <> '' OR ult.fecha >= CURRENT_DATE - 90)
+        AND ($4 <> '' OR $5 OR ult.fecha >= CURRENT_DATE - 90)
       ORDER BY ${orden === 'subas'
         ? '(ult.unit / NULLIF(ant.unit, 0)) DESC NULLS LAST, ult.fecha DESC'
         : 'ult.fecha DESC NULLS LAST, otros.fecha DESC NULLS LAST, ins.nombre'}
-      LIMIT 60`,
-    [ctx.principalId, ctx.ids, ctx.activoId, q]
+      LIMIT ${texto === null ? 2000 : 60}`,
+    [ctx.principalId, ctx.ids, ctx.activoId, texto ?? '', texto === null]
   );
+  let { rows } = await consultar(q);
+  let aproximado = false;
+  if (q && !rows.length) {
+    // Todos los insumos con compras del último año (pocos cientos) y se elige en memoria.
+    rows = parecidos(q, (await consultar(null)).rows);
+    aproximado = rows.length > 0;
+  }
   const insumos = rows.map((r) => {
     const env = envaseDe(ctx.factores, r.codigo_maxi);
     const f = env?.factor || 1;
@@ -126,7 +185,7 @@ async function buscar(req) {
   });
   return {
     status: 200,
-    body: { ok: true, negocioId: ctx.activoId, conImpuestos: ctx.conImp, otrosNegocios: ctx.negocios.length - 1, insumos },
+    body: { ok: true, aproximado, negocioId: ctx.activoId, conImpuestos: ctx.conImp, otrosNegocios: ctx.negocios.length - 1, insumos },
   };
 }
 
@@ -219,4 +278,4 @@ const responder = (fn) => async (req, res) => {
   }
 };
 
-module.exports = { buscar: responder(buscar), ficha: responder(ficha), envaseDe };
+module.exports = { buscar: responder(buscar), ficha: responder(ficha), envaseDe, parecidos, sonido };
