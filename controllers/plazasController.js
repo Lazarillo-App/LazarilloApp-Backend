@@ -372,6 +372,7 @@ exports.create = async (req, res, next) => {
 
 /** PUT /businesses/:businessId/plazas/:id  { nombre?, sectorId?, articleIds? | casillas?, mostrar? } — sectorId: pasarla a otro sector (Diego 03/12/2026). */
 /** Casillas y mostrar: — casillas: [articleId|null] con lugares vacíos. — mostrar: 'peso' | 'obs' | 'ambos', para toda la plaza. */
+/** zoom (Diego 10/12/2026): tamaño de la plaza, 0.8–2, lo usan el tablero y la TV (1 = el más grande que entra). */
 exports.update = async (req, res, next) => {
   try {
     const bizId = num(req.businessId);
@@ -381,6 +382,8 @@ exports.update = async (req, res, next) => {
     const nombre = String(req.body?.nombre || plaza.nombre).trim().slice(0, 60);
     const mostrar = req.body?.mostrar == null ? null : String(req.body.mostrar);
     if (mostrar != null && !MOSTRAR.includes(mostrar)) return res.status(400).json({ ok: false, error: 'datos_invalidos' });
+    const zoom = req.body?.zoom == null ? null : Number(req.body.zoom);
+    if (zoom != null && !(zoom >= 0.8 && zoom <= 2)) return res.status(400).json({ ok: false, error: 'datos_invalidos' });
     // Cambiar de sector: el nuevo tiene que ser del negocio, propio (no «Todos») y gestionable por quien edita.
     const nuevoSector = num(req.body?.sectorId);
     if (nuevoSector && nuevoSector !== Number(plaza.sector_id)) {
@@ -392,8 +395,8 @@ exports.update = async (req, res, next) => {
       avisarAbm(req, { businessId: bizId, type: 'plaza_update', title: `Plaza ${nombre}: ${plaza.sector_nombre || 'sin sector'} → ${sec[0].nombre}`,
         metadata: { scope: 'plaza', ids: [plaza.id] } });
     }
-    await pool.query('UPDATE plazas SET nombre = $1, mostrar = COALESCE($3, mostrar), updated_at = NOW() WHERE id = $2 AND business_id = $4',
-      [nombre, plaza.id, mostrar, bizId]);
+    await pool.query('UPDATE plazas SET nombre = $1, mostrar = COALESCE($3, mostrar), zoom = COALESCE($5, zoom), updated_at = NOW() WHERE id = $2 AND business_id = $4',
+      [nombre, plaza.id, mostrar, bizId, zoom == null ? null : Math.round(zoom * 100) / 100]);
     if (Array.isArray(req.body?.casillas)) await guardarCasillas(plaza.id, req.body.casillas);
     else if (Array.isArray(req.body?.articleIds)) await guardarProductos(plaza.id, req.body.articleIds);
     if (Array.isArray(req.body?.grupos)) await guardarGrupos(plaza.id, bizId, req.body.grupos);
@@ -520,7 +523,7 @@ async function armarVista(plaza, bizId, articleId = null) {
       return { articleId: p.article_id, casilla: Number(p.orden) || null, nombre: p.nombre, obs: obsDe.get(p.article_id) || '', nuevoDesde: p.nuevo_desde || null, renglones: todos };
     });
     const { rows: grs } = await pool.query('SELECT tipo, nombre FROM plaza_grupos WHERE plaza_id = $1 ORDER BY tipo, nombre', [plaza.id]);
-    return { plaza: { id: plaza.id, nombre: plaza.nombre, sectorId: plaza.sector_id, sectorNombre: plaza.sector_nombre, mostrar: mostrarPlaza, grupos: grs }, productos };
+    return { plaza: { id: plaza.id, nombre: plaza.nombre, sectorId: plaza.sector_id, sectorNombre: plaza.sector_nombre, mostrar: mostrarPlaza, zoom: Number(plaza.zoom) || 1, grupos: grs }, productos };
 }
 exports.armarVista = armarVista;
 exports.cargarPlaza = cargarPlaza;
