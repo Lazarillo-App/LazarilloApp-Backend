@@ -279,8 +279,73 @@ async function ficha(req) {
       ok: true, conImpuestos: ctx.conImp,
       insumo: { id: insumoId, nombre: ins[0].nombre, unidad: ins[0].unidad_med || null, envase: env },
       negocios,
+      // Otros clientes de Lazarillo, por el mismo envase que este negocio (o la unidad si no tiene).
+      otrosClientes: (await otrosClientes(ctx, ins[0]).catch((e) => { console.error('[comprasPrecios] otros', e.message); return []; }))
+        .map((o) => ({ ...o, precioNeto: o.unitNeto * f, precioIva: o.unitIva * f }))
+        .sort((a, b) => (ctx.conImp ? a.precioIva - b.precioIva : a.precioNeto - b.precioNeto)),
     },
   };
+}
+
+// ── Otros clientes de Lazarillo que lo pagan más barato (Diego 10/12/2026, pendiente #201) ──
+// «Si otro negocio lo paga más barato, que me lo diga… de todos.» Por ahora todos los negocios que
+// cargan compras en Lazarillo (los términos que lo habilitan se dan por aceptados: hoy son todos de
+// Diego); más adelante, solo los de la zona y solo los que aceptaron los términos.
+// Los insumos de otra organización son otros (otro nombre, otro código): se emparejan por nombre
+// (búsqueda de la lista de precios) y solo si la unidad base es la misma (huevo por unidad contra
+// huevo por unidad). Se compara la última compra de los últimos 120 días, por unidad base.
+async function otrosClientes(ctx, insumo) {
+  const { mejorInsumo, UNIDAD } = require('./comprasListaPrecios');
+  const uMia = UNIDAD(insumo.unidad_med || '');
+  if (!uMia) return [];
+  const palabras = sinTildes(insumo.nombre).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 4 && !/\d/.test(w)).slice(0, 4)
+    .map((w) => (w.length > 5 ? w.replace(/(es|s)$/, '') : w)); // «huevos» busca también «huevo»
+  if (!palabras.length) return [];
+  const { rows } = await pool.query(
+    `WITH cand AS (
+       SELECT i.id, i.nombre, i.unidad_med, b.organization_id
+         FROM insumos i JOIN app_businesses b ON b.id = i.business_id
+        WHERE b.organization_id <> $1 AND COALESCE(i.estado, 'activo') <> 'discontinuado'
+          AND unaccent(lower(i.nombre)) LIKE ANY($2::text[])
+     )
+     SELECT DISTINCT ON (pi.insumo_id) cand.id, cand.nombre, cand.unidad_med, cand.organization_id,
+            pi.fecha, pi.business_id, b.name AS negocio, p.proveedor_id,
+            pi.precio_total / pi.cantidad AS neto, ${IMP_IVA} / pi.cantidad AS con_iva
+       FROM cand
+       JOIN purchase_items pi ON pi.insumo_id = cand.id AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
+            AND pi.fecha >= CURRENT_DATE - 120
+       JOIN app_businesses b ON b.id = pi.business_id AND b.organization_id = cand.organization_id
+       LEFT JOIN purchases p ON p.id = pi.purchase_id AND p.business_id = pi.business_id
+      ORDER BY pi.insumo_id, pi.fecha DESC, pi.id DESC`,
+    [ctx.negocios[0].organization_id, palabras.map((w) => `%${w}%`)]
+  );
+  // Por organización, el insumo que mejor se parece (y con la misma unidad base).
+  const porOrg = new Map();
+  for (const r of rows) {
+    const u = UNIDAD(r.unidad_med || '');
+    if (!u || u.base !== uMia.base) continue;
+    const lista = porOrg.get(r.organization_id) || [];
+    lista.push({ ...r, factorU: u.f / uMia.f });
+    porOrg.set(r.organization_id, lista);
+  }
+  const out = [];
+  for (const [org, cands] of porOrg) {
+    const m = mejorInsumo({ producto: insumo.nombre, buscar: '' }, cands);
+    if (!m || !m.completo) continue;
+    const r = m.ins;
+    let proveedor = null;
+    if (r.proveedor_id != null && Number(r.proveedor_id) < 9e9) {
+      const { rows: pv } = await pool.query(
+        'SELECT nombre FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = $2 LIMIT 1', [org, String(r.proveedor_id)]);
+      proveedor = pv[0]?.nombre || null;
+    }
+    // Precio por la unidad base del insumo propio (kg contra kg, aunque el otro cargue en gramos).
+    out.push({
+      negocio: r.negocio, insumo: r.nombre, fecha: r.fecha, proveedor,
+      unitNeto: Number(r.neto) / r.factorU, unitIva: Number(r.con_iva) / r.factorU,
+    });
+  }
+  return out;
 }
 
 const responder = (fn) => async (req, res) => {
