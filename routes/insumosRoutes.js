@@ -24,6 +24,8 @@ router.get('/precios-compra', comprasPrecios.buscar);
 router.get('/:id/precios-compra', comprasPrecios.ficha);
 // Analizar una lista de precios de un proveedor y decir qué conviene (pendiente #200). Solo lee.
 router.post('/lista-precios', require('../services/comprasListaPrecios').analizar);
+// Buscar en internet dónde comprarlo más barato o pedir lista (Diego 10/12/2026). Solo lee; usa IA con búsqueda web.
+router.post('/:id/proveedores-web', require('../services/comprasProveedoresWeb').buscar);
 
 /* ================== Maxi: INSUMOS ================== */
 router.post('/maxi-sync', ctrl.syncFromMaxi);

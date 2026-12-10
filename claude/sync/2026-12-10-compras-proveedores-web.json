@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-10-manual-compras-proveedores-web",
+    "tipo": "manual_seccion",
+    "capitulo": "compras-cuanto-pago",
+    "seccion": "ficha",
+    "buscar": "y las últimas compras de este negocio.",
+    "reemplazar": "y las últimas compras de este negocio.\n\n**Buscar en internet dónde comprarlo.** Al final de la ficha, **Buscar en internet** le pide a la IA de Lazarillo que busque mayoristas, distribuidoras y comercios cerca de tu negocio que vendan ese insumo. Te muestra hasta 6, con su zona, el contacto y, si lo publican, el precio comparado con lo que pagás por el mismo envase. Sirve para saber a quién pedirle la lista de precios, que después analizás en **Analizar una lista de precios**. Los precios de internet pueden estar viejos: confirmalos con el proveedor."
+  }
+]
