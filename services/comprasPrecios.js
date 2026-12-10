@@ -293,4 +293,4 @@ const responder = (fn) => async (req, res) => {
   }
 };
 
-module.exports = { buscar: responder(buscar), ficha: responder(ficha), envaseDe, parecidos, sonido };
+module.exports = { buscar: responder(buscar), ficha: responder(ficha), envaseDe, parecidos, sonido, lejania, sinTildes, contexto, responder, IMP_IVA };
