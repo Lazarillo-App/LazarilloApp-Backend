@@ -201,9 +201,11 @@ function mejorInsumo(item, insumos) {
   const literal = (w, ts) => ts.some((t) => t.startsWith(w) || (w.length >= 4 && t.length >= 4 && w.startsWith(t)));
   // Una palabra que está en muchos insumos («queso», «aceite») pesa menos que una que está en pocos
   // («cheddar», «girasol»): así «queso cheddar» encuentra CHEDDAR aunque no diga queso.
-  const peso = palabras.map((w) => 1 / (1 + tokens.filter((ts) => literal(w, ts)).length));
+  // Una palabra que no está tal cual en ningún insumo («perita», «roja» o un error de tipeo) pesa poco:
+  // si no, un parecido lejano («perita» ~ «porta») le gana al insumo correcto (TOMATE).
+  const peso = palabras.map((w) => { const df = tokens.filter((ts) => literal(w, ts)).length; return df ? 1 / (1 + df) : 0.15; });
   // Una palabra que no está en ningún insumo («perita», «roja») no cuenta en contra.
-  const pesoTotal = peso.slice(0, principales.length).filter((p) => p < 1).reduce((a, b) => a + b, 0);
+  const pesoTotal = peso.slice(0, principales.length).filter((p) => p !== 0.15).reduce((a, b) => a + b, 0);
   let mejor = null;
   insumos.forEach((ins, k) => {
     let puntos = 0; let ok = 0; let okP = 0; let pesoOk = 0;
@@ -266,6 +268,11 @@ async function analizar(req) {
     const contraIva = it.iva === true;
     const nuestroUnit = Number(contraIva ? ins.con_iva : ins.neto);
     let listaUnit = null; let como = null;
+    // Unidades que no cierran (la lista vende por kg y el insumo es por litro o por unidad, sin envase):
+    // casi siempre es otro producto (manzana fruta ≠ SABORIZADA MANZANA 500CC). No se compara.
+    if (uIns && uList && uIns.base !== uList.base && !(env && uList.base === 'u')) {
+      return { ...base, estado: 'sin_insumo', parecido: ins.nombre };
+    }
     if (it.contenido && uIns && uList && uIns.base === uList.base) {
       listaUnit = it.precio / (it.contenido * uList.f / uIns.f);
       como = 'unidad';
