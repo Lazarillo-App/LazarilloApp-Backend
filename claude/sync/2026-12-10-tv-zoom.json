@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-10-tv-zoom-01",
+    "tipo": "manual_seccion",
+    "capitulo": "tableros-de-la-cocina",
+    "seccion": "la-tv-de-la-cocina",
+    "buscar": "Desde ahí la TV muestra esa plaza sola cada vez que se prende.",
+    "reemplazar": "Desde ahí la TV muestra esa plaza sola cada vez que se prende.\n\nLa TV usa sola el tamaño más grande que entra en la pantalla: no hace falta el zoom del navegador de la TV (dejalo en 100 %). Para verla más grande, tocá **A+** en el tablero de la plaza (desde la compu o el celular): el tamaño queda guardado en la plaza y la TV lo toma en menos de un minuto. Si con ese tamaño no entra todo, la TV pasa los productos en páginas que cambian solas cada 12 segundos (arriba dice «1/2»). **A−** la achica y tocando el **%** vuelve al tamaño normal."
+  }
+]
