@@ -27,6 +27,9 @@
 //     llevan 7 de cada 10 del subrubro y que pesa (≥ 25 % del costo típico). Ordenadas por ventas, hasta 10.
 //     «No le falta nada» (Diego 10/12/2026) guarda su costo % como el correcto (hoy_recetas_ok): no vuelve
 //     a salir mientras la receta no baje más de un 10 % de ese costo.
+//  6. «A revisar» de Artículos (Diego 10/12/2026: «no quiero que aparezcan individualmente sino como un
+//     lote»): un solo aviso con cuántos artículos hay y por qué (cuesta más de lo que se cobra, costo %
+//     muy alto, vende y no tiene costo).
 // Cada aviso lleva su área (compras, ventas, equipo, recetas): las noticias se arman por área (#169).
 //
 // Nada está atado a un POS: lee compras (purchase_items), recetas y ventas (sales_daily_items).
@@ -43,6 +46,7 @@ const VENTAS_MIN_UNIDADES = 20;
 const VENTAS_UMBRAL = 0.20;
 const MAX_VENTAS = 3;
 const MAX_RECETAS = 10;
+const COSTO_PCT_ALTO = 45; // igual que COSTO_PCT_ALTO del front (vista «A revisar» de Artículos)
 const BAJA_OK = 0.9; // una receta marcada «No le falta nada» vuelve si su costo % baja más de un 10 %
 
 const num = (v) => (v == null ? null : Number(v));
@@ -115,7 +119,7 @@ function armarAvisos({ precios = [], cargas = [], top = [] }) {
 
 async function avisosDe(businessId, db = pool) {
   const biz = Number(businessId);
-  const [precios, cargas, top, base, ventas, cumples, recetas, recetasOk] = await Promise.all([
+  const [precios, cargas, top, base, ventas, cumples, recetas, recetasOk, aRevisar] = await Promise.all([
     db.query(
       `WITH en_recetas AS (
          SELECT ri.insumo_id, count(DISTINCT r.id) AS recetas
@@ -221,7 +225,7 @@ async function avisosDe(businessId, db = pool) {
        c AS (SELECT f.*, med.m AS med, med.mc, med.n, v.m AS ventas
                FROM f JOIN med USING (sub) JOIN v USING (article_id)
               WHERE med.m BETWEEN 0.05 AND 0.8 AND f.fc < med.m * 0.85)
-       SELECT c.article_id, c.nombre, c.sub, c.fc, c.med, c.n, c.ventas, falta.nombre AS falta, falta.cant AS falta_en
+       SELECT c.article_id, c.nombre, c.sub, c.precio, c.fc, c.med, c.n, c.ventas, falta.nombre AS falta, falta.cant AS falta_en
          FROM c
          LEFT JOIN LATERAL (
            SELECT max(i.nombre) AS nombre, count(DISTINCT ri.receta_id) AS cant
@@ -238,6 +242,31 @@ async function avisosDe(businessId, db = pool) {
     // Recetas que el usuario marcó «No le falta nada» (Diego 10/12/2026), con el costo % de ese momento.
     db.query('SELECT article_id, fc::float8 AS fc FROM hoy_recetas_ok WHERE business_id = $1', [biz])
       .catch(() => ({ rows: [] })), // si la migración 194 todavía no corrió, ninguna confirmada
+    // «A revisar» de Artículos como UN aviso con la cantidad (aviso 6): mismo criterio que la vista
+    // (utils/articuloGruposEspeciales.js del front): costo de la receta (o el del POS) contra el precio.
+    db.query(
+      `WITH disc AS (SELECT (e->>'id')::bigint AS id FROM agrupaciones ag, jsonb_array_elements(ag.articulos) e
+                      WHERE ag.business_id = $1 AND ag.nombre ~* '^\\s*(dis|des)continuad'),
+            v AS (SELECT article_id, sum(amount) AS m FROM sales_daily_items
+                   WHERE business_id = $1 AND day > current_date - 30 GROUP BY 1 HAVING sum(amount) > 0),
+            a AS (SELECT ma.articulo_id, ma.precio::float8 AS precio, v.m AS ventas,
+                         COALESCE(NULLIF(CASE WHEN r.porciones > 1 THEN r.costo_total / r.porciones ELSE r.costo_total END, 0),
+                                  ma.costo)::float8 AS costo
+                    FROM maxi_articles ma
+                    LEFT JOIN LATERAL (SELECT costo_total, porciones FROM recetas
+                                        WHERE business_id = ma.business_id AND article_id = ma.articulo_id AND active
+                                        ORDER BY id DESC LIMIT 1) r ON true
+                    LEFT JOIN v ON v.article_id = ma.articulo_id
+                   WHERE ma.business_id = $1 AND ma.is_active IS NOT FALSE
+                     AND NOT EXISTS (SELECT 1 FROM disc WHERE disc.id = ma.articulo_id)),
+            m AS (SELECT CASE WHEN costo > 0 AND precio > 0 THEN
+                                CASE WHEN costo > precio THEN 'supera' WHEN costo / precio * 100 > ${COSTO_PCT_ALTO} THEN 'alto' END
+                              WHEN ventas IS NOT NULL THEN 'sinCosto' END AS motivo, ventas
+                    FROM a)
+       SELECT motivo, count(*)::int AS n, COALESCE(sum(ventas), 0)::float8 AS ventas,
+              (SELECT COALESCE(sum(m), 0)::float8 FROM v) AS total
+         FROM m WHERE motivo IS NOT NULL GROUP BY motivo`,
+      [biz]).catch((e) => { console.warn('[hoy] a revisar:', e.message); return { rows: [] }; }),
   ]);
   // Una receta confirmada no vuelve mientras su costo % no baje más de un 10 % de lo confirmado.
   const oks = new Map(recetasOk.rows.map((r) => [Number(r.article_id), Number(r.fc)]));
@@ -256,10 +285,26 @@ async function avisosDe(businessId, db = pool) {
     recetas: recetasVivas.map((r) => ({
       tipo: 'receta', area: 'recetas', articleId: Number(r.article_id), nombre: r.nombre, subrubro: r.sub,
       pct: Math.round(Number(r.fc) * 1000) / 10, pctSubrubro: Math.round(Number(r.med) * 1000) / 10,
-      fc: Number(r.fc), otras: Number(r.n) - 1, falta: r.falta || null, faltaEn: r.falta_en != null ? Number(r.falta_en) : null,
+      precio: Number(r.precio) || 0, fc: Number(r.fc), otras: Number(r.n) - 1, falta: r.falta || null, faltaEn: r.falta_en != null ? Number(r.falta_en) : null,
     })),
+    aRevisar: armarARevisar(aRevisar.rows),
     cumples: cumples.rows.map((e) => ({ tipo: 'cumple', area: 'equipo', empleadoId: Number(e.id), nombre: e.nombre, apellido: e.apellido || null, sector: e.sector || null })),
   };
+}
+
+// «A revisar» en un solo aviso: { n, supera, alto, sinCosto, ventasSinCosto, pctSinCosto } o null.
+function armarARevisar(filas = []) {
+  if (!filas.length) return null;
+  const out = { n: 0, supera: 0, alto: 0, sinCosto: 0, ventasSinCosto: 0, pctSinCosto: 0 };
+  for (const f of filas) {
+    out[f.motivo] = Number(f.n) || 0;
+    out.n += Number(f.n) || 0;
+    if (f.motivo === 'sinCosto') {
+      out.ventasSinCosto = Number(f.ventas) || 0;
+      out.pctSinCosto = Number(f.total) > 0 ? Math.round((Number(f.ventas) / Number(f.total)) * 1000) / 10 : 0;
+    }
+  }
+  return out.n ? out : null;
 }
 
 // «No le falta nada»: guarda el costo % actual de la receta como el correcto (y deshacer).
@@ -284,4 +329,4 @@ async function desconfirmarReceta({ businessId, articleId }, db = pool) {
   return rows[0] || null;
 }
 
-module.exports = { avisosDe, confirmarReceta, desconfirmarReceta, BAJA_OK, armarAvisos, armarVentas, DIAS_AHORA, DIAS_ANTES, UMBRAL, MIN_COMPRAS };
+module.exports = { avisosDe, armarARevisar, confirmarReceta, desconfirmarReceta, BAJA_OK, armarAvisos, armarVentas, DIAS_AHORA, DIAS_ANTES, UMBRAL, MIN_COMPRAS };
