@@ -25,6 +25,8 @@
 //     últimos 30 días cuyo costo (% del precio) es menos del 60 % del de las demás de su subrubro (subrubro
 //     con 5 o más recetas, mediana entre 5 % y 80 %), o menos del 85 % y además les falta un insumo que
 //     llevan 7 de cada 10 del subrubro y que pesa (≥ 25 % del costo típico). Ordenadas por ventas, hasta 10.
+//     «No le falta nada» (Diego 10/12/2026) guarda su costo % como el correcto (hoy_recetas_ok): no vuelve
+//     a salir mientras la receta no baje más de un 10 % de ese costo.
 // Cada aviso lleva su área (compras, ventas, equipo, recetas): las noticias se arman por área (#169).
 //
 // Nada está atado a un POS: lee compras (purchase_items), recetas y ventas (sales_daily_items).
@@ -41,6 +43,7 @@ const VENTAS_MIN_UNIDADES = 20;
 const VENTAS_UMBRAL = 0.20;
 const MAX_VENTAS = 3;
 const MAX_RECETAS = 10;
+const BAJA_OK = 0.9; // una receta marcada «No le falta nada» vuelve si su costo % baja más de un 10 %
 
 const num = (v) => (v == null ? null : Number(v));
 const iso = (d) => (d == null ? null : (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10)));
@@ -112,7 +115,7 @@ function armarAvisos({ precios = [], cargas = [], top = [] }) {
 
 async function avisosDe(businessId, db = pool) {
   const biz = Number(businessId);
-  const [precios, cargas, top, base, ventas, cumples, recetas] = await Promise.all([
+  const [precios, cargas, top, base, ventas, cumples, recetas, recetasOk] = await Promise.all([
     db.query(
       `WITH en_recetas AS (
          SELECT ri.insumo_id, count(DISTINCT r.id) AS recetas
@@ -231,8 +234,16 @@ async function avisosDe(businessId, db = pool) {
         WHERE c.fc < c.med * 0.6 OR falta.nombre IS NOT NULL
         ORDER BY c.ventas DESC
         LIMIT $2`,
-      [biz, MAX_RECETAS]).catch((e) => { console.warn('[hoy] recetas para revisar:', e.message); return { rows: [] }; }),
+      [biz, MAX_RECETAS * 3]).catch((e) => { console.warn('[hoy] recetas para revisar:', e.message); return { rows: [] }; }),
+    // Recetas que el usuario marcó «No le falta nada» (Diego 10/12/2026), con el costo % de ese momento.
+    db.query('SELECT article_id, fc::float8 AS fc FROM hoy_recetas_ok WHERE business_id = $1', [biz])
+      .catch(() => ({ rows: [] })), // si la migración 194 todavía no corrió, ninguna confirmada
   ]);
+  // Una receta confirmada no vuelve mientras su costo % no baje más de un 10 % de lo confirmado.
+  const oks = new Map(recetasOk.rows.map((r) => [Number(r.article_id), Number(r.fc)]));
+  const recetasVivas = recetas.rows
+    .filter((r) => !oks.has(Number(r.article_id)) || Number(r.fc) < oks.get(Number(r.article_id)) * BAJA_OK)
+    .slice(0, MAX_RECETAS);
 
   const { cambios, cargas: cargasRev } = armarAvisos({ precios: precios.rows, cargas: cargas.rows, top: top.rows });
   return {
@@ -242,13 +253,35 @@ async function avisosDe(businessId, db = pool) {
     cambios,
     cargas: cargasRev,
     ventas: armarVentas(ventas.rows),
-    recetas: recetas.rows.map((r) => ({
+    recetas: recetasVivas.map((r) => ({
       tipo: 'receta', area: 'recetas', articleId: Number(r.article_id), nombre: r.nombre, subrubro: r.sub,
       pct: Math.round(Number(r.fc) * 1000) / 10, pctSubrubro: Math.round(Number(r.med) * 1000) / 10,
-      otras: Number(r.n) - 1, falta: r.falta || null, faltaEn: r.falta_en != null ? Number(r.falta_en) : null,
+      fc: Number(r.fc), otras: Number(r.n) - 1, falta: r.falta || null, faltaEn: r.falta_en != null ? Number(r.falta_en) : null,
     })),
     cumples: cumples.rows.map((e) => ({ tipo: 'cumple', area: 'equipo', empleadoId: Number(e.id), nombre: e.nombre, apellido: e.apellido || null, sector: e.sector || null })),
   };
 }
 
-module.exports = { avisosDe, armarAvisos, armarVentas, DIAS_AHORA, DIAS_ANTES, UMBRAL, MIN_COMPRAS };
+// «No le falta nada»: guarda el costo % actual de la receta como el correcto (y deshacer).
+async function confirmarReceta({ businessId, articleId, userId = null }, db = pool) {
+  const { rows } = await db.query(
+    `SELECT ma.nombre, ((r.costo_total / NULLIF(r.porciones, 0)) / NULLIF(ma.precio, 0))::float8 AS fc
+       FROM recetas r JOIN maxi_articles ma ON ma.articulo_id = r.article_id AND ma.business_id = r.business_id
+      WHERE r.business_id = $1 AND r.article_id = $2 AND r.active LIMIT 1`, [businessId, articleId]);
+  const r = rows[0];
+  if (!r || !(r.fc > 0)) return null;
+  await db.query(
+    `INSERT INTO hoy_recetas_ok (business_id, article_id, fc, user_id) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (business_id, article_id) DO UPDATE SET fc = EXCLUDED.fc, user_id = EXCLUDED.user_id, confirmado_en = NOW()`,
+    [businessId, articleId, r.fc, userId]);
+  return { nombre: r.nombre, fc: r.fc };
+}
+async function desconfirmarReceta({ businessId, articleId }, db = pool) {
+  const { rows } = await db.query(
+    `DELETE FROM hoy_recetas_ok k USING maxi_articles ma
+      WHERE k.business_id = $1 AND k.article_id = $2 AND ma.business_id = k.business_id AND ma.articulo_id = k.article_id
+      RETURNING ma.nombre`, [businessId, articleId]);
+  return rows[0] || null;
+}
+
+module.exports = { avisosDe, confirmarReceta, desconfirmarReceta, BAJA_OK, armarAvisos, armarVentas, DIAS_AHORA, DIAS_ANTES, UMBRAL, MIN_COMPRAS };
