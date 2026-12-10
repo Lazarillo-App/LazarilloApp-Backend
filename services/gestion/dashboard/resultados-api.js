@@ -755,6 +755,13 @@ async function obtenerResumenMes({ organizationId, businessId, anio, mes, sucurs
   return { ventas: v, gastos, resultado: v - gastos, rubros: lista, foodCostProy };
 }
 
+// Gastos del mes por rubro con las subas de temporada (aguinaldo y cualquier suba de calendario,
+// Diego 10/12/2026). El cálculo vive en gastos-estacional.js; lo usan el Panel y el celular.
+async function obtenerGastosEstacional(p) {
+  if (!p.anio || !p.mes || p.mes > 12) throw new ErrorDatos("Datos inválidos");
+  return require('./gastos-estacional').obtenerGastosEstacional(p, { sql, db, buildPivotConditions, fuenteCompras, joinsConcepto });
+}
+
 // Food cost del mes en curso con LA MISMA proyección que Artículos (Diego 23/11/2026: «las proyecciones
 // también dan distintas y no deberían»): compras con el ritmo de cada día y el efecto víspera, sobre los
 // rubros de insumo que van a Mercaderías (services/foodCostProyeccion.js). El celular multiplica lo
@@ -791,6 +798,7 @@ module.exports = {
   obtenerMesAnios,
   obtenerHistorico,
   obtenerResumenMes,
+  obtenerGastosEstacional,
   obtenerProyeccion,
   obtenerRecurrentes,
   guardarRecurrentes,

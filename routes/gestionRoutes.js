@@ -168,6 +168,8 @@ router.get('/m/mes-anios', responder((req) =>
 router.get('/m/resumen', responder((req) =>
   api.obtenerResumenMes({ ...ambito(req), anio: entero(paramsDe(req), 'anio'), mes: entero(paramsDe(req), 'mes') })));
 router.get('/m/detalle', responder((req) => detalleVentas.obtenerDetalleVentas({ ...ambito(req), sp: paramsDe(req) })));
+router.get('/m/gastos-estacional', responder((req) =>
+  api.obtenerGastosEstacional({ ...ambito(req), anio: entero(paramsDe(req), 'anio'), mes: entero(paramsDe(req), 'mes') })));
 router.get('/m/anual', responder((req) =>
   api.obtenerAnual({ ...ambito(req), anio: entero(paramsDe(req), 'anio') })));
 router.get('/dashboard/actualizado', responder((req) => api.obtenerActualizado(ambito(req))));
