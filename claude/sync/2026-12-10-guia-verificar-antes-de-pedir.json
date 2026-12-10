@@ -1,0 +1,8 @@
+[
+  {
+    "clave": "2026-12-10-guia-verificar-antes-de-pedir",
+    "tipo": "guia_parche",
+    "buscar": "Si Diego dice que algo no es así, verificá en la fuente y recién después contestá.",
+    "reemplazar": "Si Diego dice que algo no es así, verificá en la fuente y recién después contestá.\n\nAntes de pedirle a Diego que alguien haga algo (Mairene, un encargado, él mismo), verificá que lo que das por hecho sea cierto: que la variable, el archivo, el dato o la configuración existen y están como decís. Si no lo podés verificar, decilo como suposición («creo que…, no lo verifiqué»), nunca como un hecho (Diego 10/12/2026: se le pidió a Mairene copiar una clave de producción que no existía)."
+  }
+]
