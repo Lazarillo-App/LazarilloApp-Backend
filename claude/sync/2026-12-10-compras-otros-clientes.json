@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-10-manual-compras-otros-clientes",
+    "tipo": "manual_seccion",
+    "capitulo": "compras-cuanto-pago",
+    "seccion": "otros-negocios",
+    "buscar": "Si un negocio no lo compra, lo dice.",
+    "reemplazar": "Si un negocio no lo compra, lo dice.\n\n**Otros negocios de Lazarillo.** Más abajo aparecen los demás negocios que usan Lazarillo y compraron ese insumo en los últimos 4 meses: cuánto lo pagaron, cuándo y a qué proveedor, con la diferencia contra tu última compra. Los más baratos van primero y en verde. El insumo de otro negocio se encuentra por el nombre y solo se compara si va en la misma unidad (por unidad, por kilo o por litro)."
+  }
+]
