@@ -70,6 +70,16 @@ async function contexto(req) {
 
 const n = (v) => (v == null ? null : Number(v));
 
+// Diego 10/12/2026: «me tiene que mostrar el precio neto y con IVA, por envase y unitario».
+// Neto = lo facturado sin IVA ni internos; con IVA = neto + IVA + impuestos internos del renglón
+// (las percepciones son de la factura entera, no del insumo). En facturas Z/C el IVA viene adentro: neto = con IVA.
+const IMP_IVA = '(pi.precio_total + COALESCE(pi.iva_total_item, 0) + COALESCE(pi.imp_int_total, 0))';
+const netoIva = (r, f) => {
+  const c = Number(r.cantidad);
+  if (!c) return { precioNeto: null, precioIva: null };
+  return { precioNeto: (Number(r.importe_neto) / c) * f, precioIva: (Number(r.importe_iva) / c) * f };
+};
+
 // Búsqueda tolerante (Diego 10/12/2026: buscó «Huivo» desde el celu y no encontró los huevos).
 // Si la búsqueda literal no trae nada, se compara por cómo suena y con hasta 1-2 letras de diferencia:
 // «huivo», «huebo», «quezo», «ceboya» encuentran HUEVOS, QUESO, CEBOLLA.
@@ -100,7 +110,7 @@ function lejania(palabra, nombre) {
   const tope = largo <= 4 ? 1 : 2;
   let mejor = null;
   for (const w of sinTildes(nombre).split(/[^a-z0-9ñ]+/).filter(Boolean).map(sonido)) {
-    const d = Math.min(distancia(p, w), distancia(p, w.slice(0, p.length)) + 0.1);
+    const d = Math.min(distancia(p, w), distancia(p, w.slice(0, p.length)) + 0.1) + (p[0] === w[0] ? 0 : 0.3);
     if (d <= tope && (mejor == null || d < mejor)) mejor = d;
   }
   return mejor;
@@ -118,7 +128,7 @@ function parecidos(q, filas) {
     return { r, total };
   }).filter(Boolean).sort((a, b) => a.total - b.total);
   // Solo los más parecidos: con «huivo» sale HUEVOS y no HUESO ni CEBO.
-  const corte = cand.length ? cand[0].total + 0.5 : 0;
+  const corte = cand.length ? cand[0].total + 0.25 : 0;
   return cand.filter((x) => x.total <= corte).slice(0, 20).map((x) => x.r);
 }
 
@@ -136,12 +146,13 @@ async function buscar(req) {
           AND NOT COALESCE(i.es_elaborado, false)
           AND ($4 = '' OR $5 OR unaccent(lower(i.nombre)) LIKE '%' || unaccent($4) || '%')
      ), c AS (
-       SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit
+       SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit,
+              pi.precio_total / pi.cantidad AS unit_neto, ${IMP_IVA} / pi.cantidad AS unit_iva
          FROM purchase_items pi JOIN ins ON ins.id = pi.insumo_id
         WHERE pi.business_id = ANY($2::int[]) AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
           AND pi.fecha >= CURRENT_DATE - ${DIAS_HISTORIA}
      ), ult AS (
-       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit FROM c WHERE business_id = $3
+       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit, unit_neto, unit_iva FROM c WHERE business_id = $3
         ORDER BY insumo_id, fecha DESC, id DESC
      ), ant AS (
        SELECT DISTINCT ON (c.insumo_id) c.insumo_id, c.unit FROM c JOIN ult u ON u.insumo_id = c.insumo_id
@@ -151,7 +162,7 @@ async function buscar(req) {
         ORDER BY insumo_id, fecha DESC, id DESC
      )
      SELECT ins.id, ins.nombre, ins.unidad_med, ins.codigo_maxi,
-            ult.fecha, ult.unit, ant.unit AS unit_antes, otros.fecha AS otros_fecha, otros.unit AS otros_unit
+            ult.fecha, ult.unit, ult.unit_neto, ult.unit_iva, ant.unit AS unit_antes, otros.fecha AS otros_fecha, otros.unit AS otros_unit
        FROM ins
        LEFT JOIN ult ON ult.insumo_id = ins.id
        LEFT JOIN ant ON ant.insumo_id = ins.id
@@ -179,6 +190,8 @@ async function buscar(req) {
     return {
       id: Number(r.id), nombre: r.nombre, unidad: r.unidad_med || null, envase: env,
       fecha: r.fecha, precio: unit != null ? unit * f : null,
+      precioNeto: r.unit_neto != null ? n(r.unit_neto) * f : null,
+      precioIva: r.unit_iva != null ? n(r.unit_iva) * f : null,
       variacion: unit && antes ? unit / antes - 1 : null,
       otros: r.otros_unit != null ? { fecha: r.otros_fecha, precio: n(r.otros_unit) * f } : null,
     };
@@ -203,6 +216,7 @@ async function ficha(req) {
   const imp = importeSql('pi', ctx.conImp);
   const { rows } = await pool.query(
     `SELECT pi.business_id, pi.fecha, pi.cantidad, ${imp} AS importe, ${imp} / pi.cantidad AS unit,
+            pi.precio_total AS importe_neto, ${IMP_IVA} AS importe_iva,
             p.proveedor_id, split_part(p.factura_key, '~', 1) AS comprobante
        FROM purchase_items pi
        LEFT JOIN purchases p ON p.id = pi.purchase_id AND p.business_id = pi.business_id
@@ -248,12 +262,13 @@ async function ficha(req) {
       ultima: ult ? {
         fecha: ult.fecha, precio: Number(ult.unit) * f, cantidad: Number(ult.cantidad) / f,
         importe: Number(ult.importe), proveedor: proveedorDe(ult.proveedor_id),
+        ...netoIva(ult, f),
       } : null,
       // Precio de cada mes = lo pagado ÷ lo comprado (ponderado), los últimos 12 meses.
       meses: [...meses.entries()].sort(([a], [b2]) => a.localeCompare(b2)).slice(-12)
         .map(([mes, m]) => ({ mes, precio: m.cantidad ? (m.importe / m.cantidad) * f : null })),
       compras: suyas.slice(0, 20).map((r) => ({
-        fecha: r.fecha, cantidad: Number(r.cantidad) / f, precio: Number(r.unit) * f,
+        fecha: r.fecha, cantidad: Number(r.cantidad) / f, precio: Number(r.unit) * f, ...netoIva(r, f),
         importe: Number(r.importe), proveedor: proveedorDe(r.proveedor_id), comprobante: r.comprobante || null,
       })),
     };
