@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-10-manual-compras-lista-precios",
+    "tipo": "manual_seccion",
+    "capitulo": "compras-cuanto-pago",
+    "seccion": "otros-negocios",
+    "buscar": "Si un negocio no lo compra, lo dice.",
+    "reemplazar": "Si un negocio no lo compra, lo dice.\n\n**Analizar una lista de precios.** Arriba de la lista tocá **Analizar una lista de precios**. Subí la lista de un proveedor (foto, PDF o Excel) o pegá el texto que te mandaron por WhatsApp y tocá **Analizar**. Lazarillo lee cada producto, lo busca entre tus insumos y lo compara con tu última compra: con IVA contra con IVA y sin IVA contra el neto, por la misma unidad (un maple de 30 contra tu maple, una caja de 12 litros contra el litro). Te muestra arriba lo que **te conviene**, con la diferencia y cuánto ahorrarías por mes según lo que compraste en los últimos 3 meses; después lo que conviene **revisar** (diferencias tan grandes que seguro es otra presentación), lo **más caro**, lo **igual** y lo que **no comprás**. Tocá un insumo para ver su ficha. La lista no se guarda."
+  }
+]

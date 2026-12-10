@@ -22,6 +22,8 @@ router.get('/stats', ctrl.getStats);
 const comprasPrecios = require('../services/comprasPrecios');
 router.get('/precios-compra', comprasPrecios.buscar);
 router.get('/:id/precios-compra', comprasPrecios.ficha);
+// Analizar una lista de precios de un proveedor y decir qué conviene (pendiente #200). Solo lee.
+router.post('/lista-precios', require('../services/comprasListaPrecios').analizar);
 
 /* ================== Maxi: INSUMOS ================== */
 router.post('/maxi-sync', ctrl.syncFromMaxi);
