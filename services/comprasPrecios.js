@@ -69,6 +69,9 @@ async function contexto(req) {
 }
 
 const n = (v) => (v == null ? null : Number(v));
+// Letra del comprobante («A-6-382339» → A; «Z-1121-…» → Z). Con Z, C o B no hay IVA para descontar:
+// el precio pagado es el final y el neto es el mismo (Diego 10/12/2026: «no se da cuenta cuándo tiene IVA»).
+const letraDe = (c) => { const m = String(c || '').match(/^(NC[ABC]?|[A-Z])\b/); return m ? m[1] : null; };
 
 // Diego 10/12/2026: «me tiene que mostrar el precio neto y con IVA, por envase y unitario».
 // Neto = lo facturado sin IVA ni internos; con IVA = neto + IVA + impuestos internos del renglón
@@ -90,13 +93,26 @@ function sonido(t) {
     .replace(/c([ei])/g, 's$1').replace(/qu/g, 'k').replace(/c/g, 'k').replace(/w/g, 'u')
     .replace(/(.)\1+/g, '$1');
 }
+// Errores de tipeo en el celular (Diego 10/12/2026: «Hiev» no encontraba HUEVOS): cambiar una letra por la
+// de al lado en el teclado cuesta la mitad que cualquier otra (i↔u, e↔r, n↔m…).
+const FILAS_TECLADO = ['qwertyuiop', 'asdfghjklñ', 'zxcvbnm'];
+const VECINAS = new Map();
+FILAS_TECLADO.forEach((fila, r) => [...fila].forEach((ch, i) => {
+  const v = new Set([fila[i - 1], fila[i + 1]]);
+  if (r > 0) { v.add(FILAS_TECLADO[r - 1][i]); v.add(FILAS_TECLADO[r - 1][i + 1]); }
+  if (r < 2) { v.add(FILAS_TECLADO[r + 1][i]); v.add(FILAS_TECLADO[r + 1][i - 1]); }
+  VECINAS.set(ch, v);
+}));
+// Una vocal por otra (huevo/huivo) también es un error común: cuesta un poco más que la tecla de al lado.
+const VOCALES = new Set(['a', 'e', 'i', 'o', 'u']);
+const costoCambio = (x, y) => (x === y ? 0 : VECINAS.get(x)?.has(y) ? 0.5 : VOCALES.has(x) && VOCALES.has(y) ? 0.6 : 1);
 function distancia(a, b) {
   const m = a.length; const k = b.length;
   let prev = Array.from({ length: k + 1 }, (_, j) => j);
   for (let i = 1; i <= m; i += 1) {
     const cur = [i];
     for (let j = 1; j <= k; j += 1) {
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + costoCambio(a[i - 1], b[j - 1]));
     }
     prev = cur;
   }
@@ -262,14 +278,14 @@ async function ficha(req) {
       ultima: ult ? {
         fecha: ult.fecha, precio: Number(ult.unit) * f, cantidad: Number(ult.cantidad) / f,
         importe: Number(ult.importe), proveedor: proveedorDe(ult.proveedor_id),
-        ...netoIva(ult, f),
+        ...netoIva(ult, f), letra: letraDe(ult.comprobante),
       } : null,
       // Precio de cada mes = lo pagado ÷ lo comprado (ponderado), los últimos 12 meses.
       meses: [...meses.entries()].sort(([a], [b2]) => a.localeCompare(b2)).slice(-12)
         .map(([mes, m]) => ({ mes, precio: m.cantidad ? (m.importe / m.cantidad) * f : null })),
       compras: suyas.slice(0, 20).map((r) => ({
         fecha: r.fecha, cantidad: Number(r.cantidad) / f, precio: Number(r.unit) * f, ...netoIva(r, f),
-        importe: Number(r.importe), proveedor: proveedorDe(r.proveedor_id), comprobante: r.comprobante || null,
+        importe: Number(r.importe), proveedor: proveedorDe(r.proveedor_id), comprobante: r.comprobante || null, letra: letraDe(r.comprobante),
       })),
     };
   });
