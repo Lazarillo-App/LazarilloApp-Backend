@@ -236,7 +236,7 @@ async function buscar(req) {
       const ofertas = [];
       if (r.otros_unit != null) ofertas.push({ negocio: nombres.get(Number(r.otros_biz)) || 'Otro negocio tuyo', unit: Number(r.otros_unit), propio: true });
       for (const o of otrosDesdeCandidatos(r, cands)) ofertas.push({ negocio: o.negocio, unit: ctx.conImp ? o.unitIva : o.unitNeto });
-      const mejor = ofertas.filter((o) => o.unit > 0).sort((a, b) => a.unit - b.unit)[0];
+      const mejor = ofertas.filter((o) => o.unit > 0 && PRECIO_CREIBLE(o.unit, mio)).sort((a, b) => a.unit - b.unit)[0];
       if (!mejor || !(mejor.unit < mio * 0.99)) return null;
       return { ...x, masBarato: { negocio: mejor.negocio, propio: !!mejor.propio, precio: mejor.unit * f, diferencia: mejor.unit / mio - 1 } };
     }).filter(Boolean);
@@ -327,6 +327,11 @@ async function ficha(req) {
       // Otros clientes de Lazarillo, por el mismo envase que este negocio (o la unidad si no tiene).
       otrosClientes: (await otrosClientes(ctx, ins[0]).catch((e) => { console.error('[comprasPrecios] otros', e.message); return []; }))
         .map((o) => ({ ...o, precioNeto: o.unitNeto * f, precioIva: o.unitIva * f }))
+        // Sin precios increíbles (menos de la mitad o más del triple): casi siempre es otra presentación.
+        .filter((o) => {
+          const mio = negocios.find((x) => x.actual)?.ultima?.precio;
+          return !mio || PRECIO_CREIBLE(ctx.conImp ? o.precioIva : o.precioNeto, mio);
+        })
         .sort((a, b) => (ctx.conImp ? a.precioIva - b.precioIva : a.precioNeto - b.precioNeto)),
     },
   };
@@ -339,6 +344,29 @@ async function ficha(req) {
 // Los insumos de otra organización son otros (otro nombre, otro código): se emparejan por nombre
 // (búsqueda de la lista de precios) y solo si la unidad base es la misma (huevo por unidad contra
 // huevo por unidad). Se compara la última compra de los últimos 120 días, por unidad base.
+// Tamaño escrito en el nombre («COCA 1.75L», «AGUA 500CC», «PAPAS 1 KG»), llevado a ml o g. Si los dos
+// nombres traen tamaño y no coincide, son otros productos aunque se llamen parecido (Diego 11/12/2026:
+// COCA 1.75L no se compara con una de 500 cc).
+function tamanoDe(nombre) {
+  const m = sinTildes(nombre).replace(',', '.').match(/(\d+(?:\.\d+)?)\s*(l|lt|lts|litros?|cc|ml|kg|kgs|g|gr|grs)\b/);
+  if (!m) return null;
+  const v = Number(m[1]); const u = m[2];
+  if (/^(l|lt|lts|litro|litros)$/.test(u)) return { b: 'ml', v: v * 1000 };
+  if (/^(cc|ml)$/.test(u)) return { b: 'ml', v };
+  if (/^(kg|kgs)$/.test(u)) return { b: 'g', v: v * 1000 };
+  return { b: 'g', v };
+}
+function mismoTamano(a, b) {
+  const x = tamanoDe(a); const y = tamanoDe(b);
+  return !x || !y || (x.b === y.b && Math.abs(x.v - y.v) <= 0.02 * Math.max(x.v, y.v));
+}
+// Palabras para preseleccionar candidatos (y no comparar contra todos): «huevos» también busca «huevo».
+const raicesDe = (nombre) => sinTildes(nombre).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 4 && !/\d/.test(w)).slice(0, 4)
+  .map((w) => (w.length > 5 ? w.replace(/(es|s)$/, '') : w));
+// Un precio de otro negocio que es menos de la mitad (o más del triple) casi siempre es otra presentación
+// u otro producto: no se ofrece como «más barato».
+const PRECIO_CREIBLE = (otro, mio) => otro >= mio * 0.5 && otro <= mio * 3;
+
 // Todos los insumos de otras organizaciones con compras en 120 días y su última compra (para «Más barato
 // en otro», que compara muchos insumos a la vez: una sola consulta y el parecido se busca en memoria).
 async function candidatosOtrosClientes(ctx) {
@@ -361,8 +389,12 @@ function otrosDesdeCandidatos(insumo, rows) {
   const { mejorInsumo, UNIDAD } = require('./comprasListaPrecios');
   const uMia = UNIDAD(insumo.unidad_med || '');
   if (!uMia) return [];
+  const raices = raicesDe(insumo.nombre);
+  if (!raices.length) return [];
   const porOrg = new Map();
   for (const r of rows) {
+    const nom = sinTildes(r.nombre);
+    if (!raices.some((w) => nom.includes(w)) || !mismoTamano(insumo.nombre, r.nombre)) continue;
     const u = UNIDAD(r.unidad_med || '');
     if (!u || u.base !== uMia.base) continue;
     const lista = porOrg.get(r.organization_id) || [];
@@ -408,7 +440,7 @@ async function otrosClientes(ctx, insumo) {
   const porOrg = new Map();
   for (const r of rows) {
     const u = UNIDAD(r.unidad_med || '');
-    if (!u || u.base !== uMia.base) continue;
+    if (!u || u.base !== uMia.base || !mismoTamano(insumo.nombre, r.nombre)) continue;
     const lista = porOrg.get(r.organization_id) || [];
     lista.push({ ...r, factorU: u.f / uMia.f });
     porOrg.set(r.organization_id, lista);
