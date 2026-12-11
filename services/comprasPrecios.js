@@ -153,7 +153,9 @@ async function buscar(req) {
   const ctx = await contexto(req);
   if (ctx.error) return { status: ctx.error === 'sin_acceso' ? 403 : 400, body: { ok: false, error: ctx.error } };
   const q = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
-  const orden = req.query.orden === 'subas' ? 'subas' : 'recientes';
+  // Recientes · Más subieron · Más inciden (Diego 11/12/2026: lo que más plata se lleva en compras).
+  // «Más barato en otro» (Diego 11/12/2026): los que otro negocio paga menos, los que más inciden arriba.
+  const orden = ['subas', 'inciden', 'barato'].includes(req.query.orden) ? req.query.orden : 'recientes';
   const imp = importeSql('pi', ctx.conImp);
   const consultar = (texto) => pool.query(
     `WITH ins AS (
@@ -162,7 +164,7 @@ async function buscar(req) {
           AND NOT COALESCE(i.es_elaborado, false)
           AND ($4 = '' OR $5 OR unaccent(lower(i.nombre)) LIKE '%' || unaccent($4) || '%')
      ), c AS (
-       SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit,
+       SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit, ${imp} AS importe,
               pi.precio_total / pi.cantidad AS unit_neto, ${IMP_IVA} / pi.cantidad AS unit_iva
          FROM purchase_items pi JOIN ins ON ins.id = pi.insumo_id
         WHERE pi.business_id = ANY($2::int[]) AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
@@ -173,22 +175,28 @@ async function buscar(req) {
      ), ant AS (
        SELECT DISTINCT ON (c.insumo_id) c.insumo_id, c.unit FROM c JOIN ult u ON u.insumo_id = c.insumo_id
         WHERE c.business_id = $3 AND c.fecha <= u.fecha - 30 ORDER BY c.insumo_id, c.fecha DESC, c.id DESC
+     ), gasto AS (
+       SELECT insumo_id, SUM(importe) AS g FROM c WHERE business_id = $3 AND fecha >= CURRENT_DATE - 90 GROUP BY 1
      ), otros AS (
-       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit FROM c WHERE business_id <> $3
+       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit, business_id FROM c WHERE business_id <> $3
         ORDER BY insumo_id, fecha DESC, id DESC
      )
      SELECT ins.id, ins.nombre, ins.unidad_med, ins.codigo_maxi,
-            ult.fecha, ult.unit, ult.unit_neto, ult.unit_iva, ant.unit AS unit_antes, otros.fecha AS otros_fecha, otros.unit AS otros_unit
+            ult.fecha, ult.unit, ult.unit_neto, ult.unit_iva, ant.unit AS unit_antes, gasto.g AS gasto90,
+            SUM(gasto.g) OVER () AS gasto_total, otros.fecha AS otros_fecha, otros.unit AS otros_unit, otros.business_id AS otros_biz
        FROM ins
        LEFT JOIN ult ON ult.insumo_id = ins.id
        LEFT JOIN ant ON ant.insumo_id = ins.id
+       LEFT JOIN gasto ON gasto.insumo_id = ins.id
        LEFT JOIN otros ON otros.insumo_id = ins.id
       WHERE (ult.insumo_id IS NOT NULL OR otros.insumo_id IS NOT NULL)
         AND ($4 <> '' OR $5 OR ult.fecha >= CURRENT_DATE - 90)
       ORDER BY ${orden === 'subas'
         ? '(ult.unit / NULLIF(ant.unit, 0)) DESC NULLS LAST, ult.fecha DESC'
-        : 'ult.fecha DESC NULLS LAST, otros.fecha DESC NULLS LAST, ins.nombre'}
-      LIMIT ${texto === null ? 2000 : 60}`,
+        : orden === 'inciden' || orden === 'barato'
+          ? 'gasto.g DESC NULLS LAST, ult.fecha DESC'
+          : 'ult.fecha DESC NULLS LAST, otros.fecha DESC NULLS LAST, ins.nombre'}
+      LIMIT ${texto === null ? 2000 : orden === 'barato' ? 80 : 60}`,
     [ctx.principalId, ctx.ids, ctx.activoId, texto ?? '', texto === null]
   );
   let { rows } = await consultar(q);
@@ -198,7 +206,7 @@ async function buscar(req) {
     rows = parecidos(q, (await consultar(null)).rows);
     aproximado = rows.length > 0;
   }
-  const insumos = rows.map((r) => {
+  let insumos = rows.map((r) => {
     const env = envaseDe(ctx.factores, r.codigo_maxi);
     const f = env?.factor || 1;
     const unit = n(r.unit);
@@ -210,8 +218,29 @@ async function buscar(req) {
       precioIva: r.unit_iva != null ? n(r.unit_iva) * f : null,
       variacion: unit && antes ? unit / antes - 1 : null,
       otros: r.otros_unit != null ? { fecha: r.otros_fecha, precio: n(r.otros_unit) * f } : null,
+      // Lo comprado en 90 días y qué parte es del total de compras de insumos del negocio.
+      gasto90: r.gasto90 != null ? Math.round(n(r.gasto90)) : null,
+      peso: !q && r.gasto90 != null && n(r.gasto_total) > 0 ? n(r.gasto90) / n(r.gasto_total) : null,
     };
   });
+  if (orden === 'barato') {
+    // Se compara contra la última compra de este negocio, en la misma base (con o sin IVA según
+    // Configuración › Insumos): tus otros negocios y los demás clientes de Lazarillo.
+    const nombres = new Map(ctx.negocios.map((b) => [Number(b.id), b.name]));
+    const cands = await candidatosOtrosClientes(ctx);
+    const porId = new Map(rows.map((r) => [Number(r.id), r]));
+    insumos = insumos.filter((x) => x.gasto90 != null && x.precio != null).map((x) => {
+      const r = porId.get(x.id);
+      const f = x.envase?.factor || 1;
+      const mio = Number(r.unit);
+      const ofertas = [];
+      if (r.otros_unit != null) ofertas.push({ negocio: nombres.get(Number(r.otros_biz)) || 'Otro negocio tuyo', unit: Number(r.otros_unit), propio: true });
+      for (const o of otrosDesdeCandidatos(r, cands)) ofertas.push({ negocio: o.negocio, unit: ctx.conImp ? o.unitIva : o.unitNeto });
+      const mejor = ofertas.filter((o) => o.unit > 0).sort((a, b) => a.unit - b.unit)[0];
+      if (!mejor || !(mejor.unit < mio * 0.99)) return null;
+      return { ...x, masBarato: { negocio: mejor.negocio, propio: !!mejor.propio, precio: mejor.unit * f, diferencia: mejor.unit / mio - 1 } };
+    }).filter(Boolean);
+  }
   return {
     status: 200,
     body: { ok: true, aproximado, negocioId: ctx.activoId, conImpuestos: ctx.conImp, otrosNegocios: ctx.negocios.length - 1, insumos },
@@ -310,6 +339,46 @@ async function ficha(req) {
 // Los insumos de otra organización son otros (otro nombre, otro código): se emparejan por nombre
 // (búsqueda de la lista de precios) y solo si la unidad base es la misma (huevo por unidad contra
 // huevo por unidad). Se compara la última compra de los últimos 120 días, por unidad base.
+// Todos los insumos de otras organizaciones con compras en 120 días y su última compra (para «Más barato
+// en otro», que compara muchos insumos a la vez: una sola consulta y el parecido se busca en memoria).
+async function candidatosOtrosClientes(ctx) {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (pi.insumo_id) i.id, i.nombre, i.unidad_med, b2.organization_id,
+            pi.fecha, b2.name AS negocio, pi.precio_total / pi.cantidad AS neto, ${IMP_IVA} / pi.cantidad AS con_iva
+       FROM purchase_items pi
+       JOIN insumos i ON i.id = pi.insumo_id
+       JOIN app_businesses b ON b.id = i.business_id
+       JOIN app_businesses b2 ON b2.id = pi.business_id AND b2.organization_id = b.organization_id
+      WHERE b.organization_id <> $1 AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
+        AND pi.fecha >= CURRENT_DATE - 120 AND COALESCE(i.estado, 'activo') <> 'discontinuado'
+      ORDER BY pi.insumo_id, pi.fecha DESC, pi.id DESC`,
+    [ctx.negocios[0].organization_id]
+  );
+  return rows;
+}
+// De los candidatos, el más parecido de cada organización (misma unidad base y nombre completo).
+function otrosDesdeCandidatos(insumo, rows) {
+  const { mejorInsumo, UNIDAD } = require('./comprasListaPrecios');
+  const uMia = UNIDAD(insumo.unidad_med || '');
+  if (!uMia) return [];
+  const porOrg = new Map();
+  for (const r of rows) {
+    const u = UNIDAD(r.unidad_med || '');
+    if (!u || u.base !== uMia.base) continue;
+    const lista = porOrg.get(r.organization_id) || [];
+    lista.push({ ...r, factorU: u.f / uMia.f });
+    porOrg.set(r.organization_id, lista);
+  }
+  const out = [];
+  for (const cands of porOrg.values()) {
+    const m = mejorInsumo({ producto: insumo.nombre, buscar: '' }, cands);
+    if (!m || !m.completo) continue;
+    out.push({ negocio: m.ins.negocio, insumo: m.ins.nombre, fecha: m.ins.fecha,
+      unitNeto: Number(m.ins.neto) / m.ins.factorU, unitIva: Number(m.ins.con_iva) / m.ins.factorU });
+  }
+  return out;
+}
+
 async function otrosClientes(ctx, insumo) {
   const { mejorInsumo, UNIDAD } = require('./comprasListaPrecios');
   const uMia = UNIDAD(insumo.unidad_med || '');
