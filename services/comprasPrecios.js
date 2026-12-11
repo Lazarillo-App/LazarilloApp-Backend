@@ -154,7 +154,8 @@ async function buscar(req) {
   if (ctx.error) return { status: ctx.error === 'sin_acceso' ? 403 : 400, body: { ok: false, error: ctx.error } };
   const q = String(req.query.q || '').trim().toLowerCase().slice(0, 60);
   // Recientes · Más subieron · Más inciden (Diego 11/12/2026: lo que más plata se lleva en compras).
-  // «Más barato en otro» (Diego 11/12/2026): los que otro negocio paga menos, los que más inciden arriba.
+  // «Más barato en otro» (Diego 11/12/2026): los que otro negocio paga menos. Orden por lo que te ahorrarías
+  // (Diego 11/12: «el volumen multiplicado por la diferencia»): cantidad comprada en 90 días × diferencia neta.
   const orden = ['subas', 'inciden', 'barato'].includes(req.query.orden) ? req.query.orden : 'recientes';
   const imp = importeSql('pi', ctx.conImp);
   const consultar = (texto) => pool.query(
@@ -165,7 +166,7 @@ async function buscar(req) {
           AND ($4 = '' OR $5 OR unaccent(lower(i.nombre)) LIKE '%' || unaccent($4) || '%')
      ), c AS (
        SELECT pi.insumo_id, pi.business_id, pi.fecha, pi.id, ${imp} / pi.cantidad AS unit, ${imp} AS importe,
-              pi.precio_total / pi.cantidad AS unit_neto, ${IMP_IVA} / pi.cantidad AS unit_iva
+              pi.precio_total / pi.cantidad AS unit_neto, ${IMP_IVA} / pi.cantidad AS unit_iva, pi.cantidad AS cant
          FROM purchase_items pi JOIN ins ON ins.id = pi.insumo_id
         WHERE pi.business_id = ANY($2::int[]) AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0
           AND pi.fecha >= CURRENT_DATE - ${DIAS_HISTORIA}
@@ -176,13 +177,13 @@ async function buscar(req) {
        SELECT DISTINCT ON (c.insumo_id) c.insumo_id, c.unit FROM c JOIN ult u ON u.insumo_id = c.insumo_id
         WHERE c.business_id = $3 AND c.fecha <= u.fecha - 30 ORDER BY c.insumo_id, c.fecha DESC, c.id DESC
      ), gasto AS (
-       SELECT insumo_id, SUM(importe) AS g FROM c WHERE business_id = $3 AND fecha >= CURRENT_DATE - 90 GROUP BY 1
+       SELECT insumo_id, SUM(importe) AS g, SUM(cant) AS q FROM c WHERE business_id = $3 AND fecha >= CURRENT_DATE - 90 GROUP BY 1
      ), otros AS (
        SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit, unit_neto, business_id FROM c WHERE business_id <> $3
         ORDER BY insumo_id, fecha DESC, id DESC
      )
      SELECT ins.id, ins.nombre, ins.unidad_med, ins.codigo_maxi,
-            ult.fecha, ult.unit, ult.unit_neto, ult.unit_iva, ant.unit AS unit_antes, gasto.g AS gasto90,
+            ult.fecha, ult.unit, ult.unit_neto, ult.unit_iva, ant.unit AS unit_antes, gasto.g AS gasto90, gasto.q AS cant90,
             SUM(gasto.g) OVER () AS gasto_total, otros.fecha AS otros_fecha, otros.unit AS otros_unit, otros.unit_neto AS otros_neto, otros.business_id AS otros_biz
        FROM ins
        LEFT JOIN ult ON ult.insumo_id = ins.id
@@ -196,7 +197,7 @@ async function buscar(req) {
         : orden === 'inciden' || orden === 'barato'
           ? 'gasto.g DESC NULLS LAST, ult.fecha DESC'
           : 'ult.fecha DESC NULLS LAST, otros.fecha DESC NULLS LAST, ins.nombre'}
-      LIMIT ${texto === null ? 2000 : orden === 'barato' ? 80 : 60}`,
+      LIMIT ${texto === null ? 2000 : orden === 'barato' ? 400 : 60}`,
     [ctx.principalId, ctx.ids, ctx.activoId, texto ?? '', texto === null]
   );
   let { rows } = await consultar(q);
@@ -250,8 +251,10 @@ async function buscar(req) {
           precio: mejor.unit * f, precioNeto: mejor.unit * f, precioIva: mejor.unit * f * (1 + a), alicuota: a,
           miNeto: mio * f, diferencia: mejor.unit / mio - 1,
         },
+        // Lo que te ahorrarías por mes comprando lo mismo que en los últimos 90 días a ese precio (sin impuestos).
+        ahorroMes: Math.round(((mio - mejor.unit) * (Number(r.cant90) || 0)) / 3),
       };
-    }).filter(Boolean);
+    }).filter(Boolean).sort((a, b) => b.ahorroMes - a.ahorroMes).slice(0, 80);
   }
   return {
     status: 200,

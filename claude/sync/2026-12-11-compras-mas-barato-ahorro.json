@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-11-manual-compras-mas-barato-ahorro",
+    "tipo": "manual_seccion",
+    "capitulo": "compras-cuanto-pago",
+    "seccion": "otros-negocios",
+    "buscar": "Los más baratos van primero y en verde.",
+    "reemplazar": "Los más baratos van primero y en verde. Todas las comparaciones son sin impuestos (con factura A, el neto; con Z, B o C, lo pagado); debajo se ve el precio con IVA, sumándole la misma alícuota que pagás vos por ese insumo.\n\n**Más barato en otro.** En la lista, el filtro «Más barato en otro» muestra los insumos que otro negocio paga menos que vos, ordenados por lo que te ahorrarías por mes: lo que compraste en los últimos 90 días multiplicado por la diferencia de precio. Así arriba queda lo que más plata te deja, aunque no sea lo que más comprás."
+  }
+]
