@@ -450,6 +450,24 @@ const raicesDe = (nombre) => sinTildes(nombre).split(/[^a-z0-9ñ]+/).filter((w) 
   .map((w) => (w.length > 5 ? w.replace(/(es|s)$/, '') : w));
 // Un precio de otro negocio que es menos de la mitad (o más del triple) casi siempre es otra presentación
 // u otro producto: no se ofrece como «más barato».
+// Mismo producto entre clientes (Diego 11/12/2026: «estás comparando peras con manzanas»: Tomate cherry
+// contra TOMATE, Queso reggianito contra QUESO AZUL). Todas mis palabras tienen que estar en el otro, o todas
+// las del otro (si son 2 o más, ej. «Panceta ahumada» contra PANCETA AHUMADA FRIPASA) en el mío; y si los dos
+// dicen un número (750, 500), tiene que ser el mismo.
+const PALABRAS_FUERA = new Set(['del', 'los', 'las', 'por', 'con', 'sin', 'para', 'unid', 'unidad', 'unidades', 'kilo', 'kilos', 'litro', 'litros', 'pack', 'caja', 'bolsa']);
+const palabrasDe = (t) => sinTildes(t).split(/[^a-z0-9ñ]+/)
+  .filter((w) => w.length >= 3 && !/\d/.test(w) && !PALABRAS_FUERA.has(w))
+  .map((w) => (w.length > 4 ? w.replace(/(es|s)$/, '') : w));
+const numerosDe = (t) => (sinTildes(t).match(/\d+(?:[.,]\d+)?/g) || []).map((x) => Number(x.replace(',', '.')));
+const igualPalabra = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
+const contiene = (xs, ys) => xs.every((x) => ys.some((y) => igualPalabra(x, y)));
+function mismoProducto(mio, suyo) {
+  const a = palabrasDe(mio); const b = palabrasDe(suyo);
+  if (!a.length || !b.length) return false;
+  const na = numerosDe(mio); const nb = numerosDe(suyo);
+  if (na.length && nb.length && !na.some((x) => nb.includes(x))) return false;
+  return contiene(a, b) || (b.length >= 2 && contiene(b, a));
+}
 const PRECIO_CREIBLE = (otro, mio) => otro >= mio * 0.5 && otro <= mio * 3;
 
 // Todos los insumos de otras organizaciones con compras en 120 días y su última compra (para «Más barato
@@ -492,7 +510,7 @@ function otrosDesdeCandidatos(insumo, rows, eq = SIN_EQUIV) {
   for (const r of rows) {
     if (forzadas.has(r.organization_id) || eq.no.has(Number(r.id))) continue;
     const nom = sinTildes(r.nombre);
-    if (!raices.some((w) => nom.includes(w)) || !mismoTamano(insumo.nombre, r.nombre)) continue;
+    if (!raices.some((w) => nom.includes(w)) || !mismoTamano(insumo.nombre, r.nombre) || !mismoProducto(insumo.nombre, r.nombre)) continue;
     const u = UNIDAD(r.unidad_med || '');
     if (!u || u.base !== uMia.base) continue;
     const lista = porOrg.get(r.organization_id) || [];
@@ -541,7 +559,7 @@ async function otrosClientes(ctx, insumo) {
     const u = UNIDAD(r.unidad_med || '');
     if (!u || u.base !== uMia.base) continue;
     if (eq.si.has(Number(r.id))) { forzado.set(r.organization_id, { ...r, factorU: u.f / uMia.f }); continue; }
-    if (eq.no.has(Number(r.id)) || !mismoTamano(insumo.nombre, r.nombre)) continue;
+    if (eq.no.has(Number(r.id)) || !mismoTamano(insumo.nombre, r.nombre) || !mismoProducto(insumo.nombre, r.nombre)) continue;
     const lista = porOrg.get(r.organization_id) || [];
     lista.push({ ...r, factorU: u.f / uMia.f });
     porOrg.set(r.organization_id, lista);
@@ -606,7 +624,7 @@ async function candidatos(req) {
   if (org === Number(ctx.negocios[0].organization_id)) return { status: 400, body: { ok: false, error: 'misma_organizacion' } };
   const uMia = UNIDAD(ins.unidad_med || '');
   const eq = (await equivalencias(ctx.negocios[0].organization_id, [insumoId])).get(insumoId) || SIN_EQUIV;
-  const rows = (await candidatosOtrosClientes(ctx)).filter((r) => r.organization_id === org);
+  const rows = (await candidatosOtrosClientes(ctx)).filter((r) => Number(r.organization_id) === org);
   const raices = raicesDe(ins.nombre);
   const q = sinTildes(req.query.q || '').trim();
   const lista = rows.map((r) => {
