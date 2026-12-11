@@ -290,6 +290,8 @@ app.use('/api/businesses/:businessId/wona', require('./routes/wonaRoutes'));
 app.use('/api/businesses/:businessId/cucina', require('./routes/cucinaRoutes'));
 // Waitry (07/12/2026): API oficial, solo lectura (services/waitryService.js).
 app.use('/api/businesses/:businessId/waitry', require('./routes/waitryRoutes'));
+// Inteligencia Artificial BYOK (Google Gemini, 10/12/2026): config, cuotas diarias y herramientas IA.
+app.use('/api/businesses/:businessId/ia', require('./routes/iaClienteRoutes'));
 app.use('/api/businesses/:businessId/arca', require('./routes/arcaRoutes'));
 app.use('/api/businesses/:businessId/produccion', requireFuncion('produccion'), require('./routes/produccionRoutes'));
 app.use('/api/businesses/:businessId/mantenimiento', requireFuncion('mantenimiento'), require('./routes/mantenimientoRoutes'));
