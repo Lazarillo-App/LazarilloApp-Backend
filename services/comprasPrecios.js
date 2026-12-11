@@ -178,12 +178,12 @@ async function buscar(req) {
      ), gasto AS (
        SELECT insumo_id, SUM(importe) AS g FROM c WHERE business_id = $3 AND fecha >= CURRENT_DATE - 90 GROUP BY 1
      ), otros AS (
-       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit, business_id FROM c WHERE business_id <> $3
+       SELECT DISTINCT ON (insumo_id) insumo_id, fecha, unit, unit_neto, business_id FROM c WHERE business_id <> $3
         ORDER BY insumo_id, fecha DESC, id DESC
      )
      SELECT ins.id, ins.nombre, ins.unidad_med, ins.codigo_maxi,
             ult.fecha, ult.unit, ult.unit_neto, ult.unit_iva, ant.unit AS unit_antes, gasto.g AS gasto90,
-            SUM(gasto.g) OVER () AS gasto_total, otros.fecha AS otros_fecha, otros.unit AS otros_unit, otros.business_id AS otros_biz
+            SUM(gasto.g) OVER () AS gasto_total, otros.fecha AS otros_fecha, otros.unit AS otros_unit, otros.unit_neto AS otros_neto, otros.business_id AS otros_biz
        FROM ins
        LEFT JOIN ult ON ult.insumo_id = ins.id
        LEFT JOIN ant ON ant.insumo_id = ins.id
@@ -224,21 +224,33 @@ async function buscar(req) {
     };
   });
   if (orden === 'barato') {
-    // Se compara contra la última compra de este negocio, en la misma base (con o sin IVA según
-    // Configuración › Insumos): tus otros negocios y los demás clientes de Lazarillo.
+    // Se compara SIN IMPUESTOS contra la última compra de este negocio (Diego 11/12/2026: «el error común
+    // es comparar distintos tipos de precios»): con factura A, el neto; con Z, B, C o ticket, lo pagado (no
+    // tiene IVA aparte). Tus otros negocios y los demás clientes de Lazarillo.
     const nombres = new Map(ctx.negocios.map((b) => [Number(b.id), b.name]));
     const cands = await candidatosOtrosClientes(ctx);
+    const alic = await alicuotas(ctx.activoId, rows.map((r) => Number(r.id)));
     const porId = new Map(rows.map((r) => [Number(r.id), r]));
     insumos = insumos.filter((x) => x.gasto90 != null && x.precio != null).map((x) => {
       const r = porId.get(x.id);
       const f = x.envase?.factor || 1;
-      const mio = Number(r.unit);
+      const mio = Number(r.unit_neto);
       const ofertas = [];
-      if (r.otros_unit != null) ofertas.push({ negocio: nombres.get(Number(r.otros_biz)) || 'Otro negocio tuyo', unit: Number(r.otros_unit), propio: true });
-      for (const o of otrosDesdeCandidatos(r, cands)) ofertas.push({ negocio: o.negocio, unit: ctx.conImp ? o.unitIva : o.unitNeto });
+      if (r.otros_neto != null) ofertas.push({ negocio: nombres.get(Number(r.otros_biz)) || 'Otro negocio tuyo', unit: Number(r.otros_neto), propio: true });
+      for (const o of otrosDesdeCandidatos(r, cands)) ofertas.push({ negocio: o.negocio, unit: o.unitNeto });
       const mejor = ofertas.filter((o) => o.unit > 0 && PRECIO_CREIBLE(o.unit, mio)).sort((a, b) => a.unit - b.unit)[0];
       if (!mejor || !(mejor.unit < mio * 0.99)) return null;
-      return { ...x, masBarato: { negocio: mejor.negocio, propio: !!mejor.propio, precio: mejor.unit * f, diferencia: mejor.unit / mio - 1 } };
+      const a = alic.get(Number(x.id)) || 0;
+      return {
+        ...x,
+        masBarato: {
+          negocio: mejor.negocio, propio: !!mejor.propio, base: 'neto',
+          // precio = neto. Con IVA = ese neto más la MISMA alícuota que paga este negocio por el insumo
+          // (10,5 % la carne, 21 % la bebida…), para comparar «con IVA» sin mezclar.
+          precio: mejor.unit * f, precioNeto: mejor.unit * f, precioIva: mejor.unit * f * (1 + a), alicuota: a,
+          miNeto: mio * f, diferencia: mejor.unit / mio - 1,
+        },
+      };
     }).filter(Boolean);
   }
   return {
@@ -329,10 +341,12 @@ async function ficha(req) {
         .map((o) => ({ ...o, precioNeto: o.unitNeto * f, precioIva: o.unitIva * f }))
         // Sin precios increíbles (menos de la mitad o más del triple): casi siempre es otra presentación.
         .filter((o) => {
-          const mio = negocios.find((x) => x.actual)?.ultima?.precio;
-          return !mio || PRECIO_CREIBLE(ctx.conImp ? o.precioIva : o.precioNeto, mio);
+          const mio = negocios.find((x) => x.actual)?.ultima?.precioNeto;
+          return !mio || PRECIO_CREIBLE(o.precioNeto, mio);
         })
-        .sort((a, b) => (ctx.conImp ? a.precioIva - b.precioIva : a.precioNeto - b.precioNeto)),
+        .sort((a, b) => a.precioNeto - b.precioNeto),
+      // Para mostrar «con IVA» los precios que vinieron sin IVA (Z, B, C), con la alícuota de este negocio.
+      alicuota: (await alicuotas(ctx.activoId, [insumoId])).get(insumoId) || 0,
     },
   };
 }
@@ -344,6 +358,24 @@ async function ficha(req) {
 // Los insumos de otra organización son otros (otro nombre, otro código): se emparejan por nombre
 // (búsqueda de la lista de precios) y solo si la unidad base es la misma (huevo por unidad contra
 // huevo por unidad). Se compara la última compra de los últimos 120 días, por unidad base.
+// Alícuota de IVA de cada insumo en este negocio: la de su última compra con IVA discriminado (factura A).
+// 0 si nunca vino con IVA. Se usa para pasar a «con IVA» un precio que vino sin (Z, B, C) y comparar parejo.
+async function alicuotas(bizId, ids) {
+  const m = new Map();
+  if (!ids.length) return m;
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (insumo_id) insumo_id, iva_total_item / precio_total AS a
+       FROM purchase_items
+      WHERE business_id = $1 AND insumo_id = ANY($2::bigint[]) AND iva_total_item > 0 AND precio_total > 0
+        AND fecha >= CURRENT_DATE - 400
+      ORDER BY insumo_id, fecha DESC, id DESC`, [bizId, ids]);
+  for (const r of rows) {
+    // La que vino en la factura (10,5 %, 21 %, 27 % o la que sea), redondeada a la décima.
+    m.set(Number(r.insumo_id), Math.round(Number(r.a) * 1000) / 1000);
+  }
+  return m;
+}
+
 // Tamaño escrito en el nombre («COCA 1.75L», «AGUA 500CC», «PAPAS 1 KG»), llevado a ml o g. Si los dos
 // nombres traen tamaño y no coincide, son otros productos aunque se llamen parecido (Diego 11/12/2026:
 // COCA 1.75L no se compara con una de 500 cc).

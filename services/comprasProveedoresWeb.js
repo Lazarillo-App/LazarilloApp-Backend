@@ -114,17 +114,19 @@ Buscá dónde comprarlo más barato o dónde pedir lista de precios. Solo el JSO
     const contenido = num(p?.contenido);
     // Por unidad base y llevado al envase del negocio, para comparar con lo que paga.
     const porEnvase = precio && contenido ? (precio / contenido) * f : null;
-    const contra = p?.iva === false ? nuestroNetoUnit : nuestroUnit;
+    // Sin impuestos los dos (Diego 11/12/2026): si la web publica con IVA, se le saca con nuestra alícuota.
+    const alic = nuestroNetoUnit > 0 && nuestroUnit / nuestroNetoUnit - 1 > 0.005 ? nuestroUnit / nuestroNetoUnit - 1 : 0.21;
+    const contra = nuestroNetoUnit;
     return {
       nombre: txt(p?.nombre, 80), zona: txt(p?.zona, 80), tipo: txt(p?.tipo, 20),
       precio, presentacion: txt(p?.presentacion, 40), iva: typeof p?.iva === 'boolean' ? p.iva : null,
-      porEnvase, diferencia: porEnvase && contra ? porEnvase / (contra * f) - 1 : null,
+      porEnvase, diferencia: porEnvase && contra ? (p?.iva === false ? porEnvase : porEnvase / (1 + alic)) / (contra * f) - 1 : null,
       telefono: txt(p?.telefono, 40), web: url(p?.web), fuente: url(p?.fuente), nota: txt(p?.nota, 160),
     };
   }).filter((p) => p.nombre && (p.fuente || p.web)).slice(0, 6);
   const body = {
     ok: true, lugar, envase: env ? env.nombre : unidad,
-    nuestro: ult[0] ? { fecha: ult[0].fecha, precio: nuestroUnit * f } : null,
+    nuestro: ult[0] ? { fecha: ult[0].fecha, precio: nuestroNetoUnit * f } : null,
     proveedores, buscadoEl: new Date().toISOString(),
   };
   cache.set(clave, { t: Date.now(), body });

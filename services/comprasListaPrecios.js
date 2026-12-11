@@ -265,8 +265,12 @@ async function analizar(req) {
     const uIns = UNIDAD(ins.unidad_med || '');
     const uList = it.unidad ? UNIDAD(it.unidad) : null;
     // Contra qué precio nuestro: con IVA si la lista lo incluye; si no, el neto.
-    const contraIva = it.iva === true;
-    const nuestroUnit = Number(contraIva ? ins.con_iva : ins.neto);
+    // Siempre sin impuestos (Diego 11/12/2026): lo nuestro, el neto (con Z, B o C es lo pagado); un precio de
+    // lista «con IVA» se pasa a neto con la alícuota de nuestra última compra (o 21 % si nunca vino con IVA).
+    const contraIva = false;
+    const alic = Number(ins.neto) > 0 && Number(ins.con_iva) / Number(ins.neto) - 1 > 0.005 ? Number(ins.con_iva) / Number(ins.neto) - 1 : null;
+    const ivaLista = it.iva === true ? (alic ?? 0.21) : 0;
+    const nuestroUnit = Number(ins.neto);
     let listaUnit = null; let como = null;
     // Unidades que no cierran (la lista vende por kg y el insumo es por litro o por unidad, sin envase):
     // casi siempre es otro producto (manzana fruta ≠ SABORIZADA MANZANA 500CC). No se compara.
@@ -284,6 +288,7 @@ async function analizar(req) {
       como = 'supuesto';
     }
     const factor = env?.factor || 1;
+    listaUnit /= 1 + ivaLista;
     const dif = nuestroUnit > 0 ? listaUnit / nuestroUnit - 1 : null;
     // Diferencias absurdas (×3 o ÷3) casi siempre son otra presentación: no se recomienda nada.
     const raro = dif != null && (dif > 2 || dif < -0.67);
@@ -294,7 +299,7 @@ async function analizar(req) {
       insumo: { id: Number(ins.id), nombre: ins.nombre, unidad: ins.unidad_med, envase: env },
       seguro: m.completo,
       como,
-      contraIva,
+      contraIva, ivaSupuesto: it.iva === true && alic == null,
       // Precio por el envase con el que compra el negocio (o la unidad si no tiene envase).
       listaPorEnvase: listaUnit * factor,
       nuestroPorEnvase: nuestroUnit * factor,
