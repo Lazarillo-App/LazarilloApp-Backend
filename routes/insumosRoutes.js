@@ -22,6 +22,13 @@ router.get('/stats', ctrl.getStats);
 const comprasPrecios = require('../services/comprasPrecios');
 router.get('/precios-compra', comprasPrecios.buscar);
 router.get('/:id/precios-compra', comprasPrecios.ficha);
+// «Ignorar este caso» de Más barato en otro (Diego 11/12/2026). Escribe solo en compras_ignorados y avisa.
+router.post('/:id/precios-compra/ignorar', comprasPrecios.ignorar);
+router.delete('/:id/precios-compra/ignorar', comprasPrecios.dejarDeIgnorar);
+// Equivalencia con el insumo de otro cliente («estás comparando peras con manzanas», Diego 11/12/2026).
+router.get('/:id/precios-compra/candidatos', comprasPrecios.candidatos);
+router.post('/:id/precios-compra/equivalencia', comprasPrecios.equivalencia);
+router.delete('/:id/precios-compra/equivalencia', comprasPrecios.borrarEquivalencia);
 // Analizar una lista de precios de un proveedor y decir qué conviene (pendiente #200). Solo lee.
 router.post('/lista-precios', require('../services/comprasListaPrecios').analizar);
 // Buscar en internet dónde comprarlo más barato o pedir lista (Diego 10/12/2026). Solo lee; usa IA con búsqueda web.

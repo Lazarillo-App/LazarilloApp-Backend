@@ -16,6 +16,48 @@
 const pool = require('../config/db');
 const { getConImpuestos, importeSql } = require('./precioCosteoInsumos');
 const { leerFactoresEnvase } = require('./gestion/facturas/puente-costos');
+const { avisarAbm } = require('./notificationService');
+
+// «Ignorar este caso» (Diego 11/12/2026): «no quiere decir que no se habla más de ese insumo, sino que no
+// aplica en esta oportunidad». Se ignora ESA comparación: este insumo, ese negocio, su precio y el tuyo. Si
+// cambia cualquiera de los dos precios, o aparece otro negocio más barato, vuelve a aparecer.
+let tablaIgnorados = null;
+const asegurarIgnorados = () => (tablaIgnorados ||= pool.query(`
+  CREATE TABLE IF NOT EXISTS compras_ignorados (
+    id serial PRIMARY KEY, business_id int NOT NULL, insumo_id int NOT NULL, negocio text NOT NULL,
+    precio_otro numeric(14,2) NOT NULL, precio_mio numeric(14,2) NOT NULL, user_id int,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (business_id, insumo_id, negocio, precio_otro, precio_mio))`).catch((e) => { tablaIgnorados = null; throw e; }));
+const claveCaso = (insumoId, negocio, otro, mio) => `${insumoId}|${negocio}|${Number(otro).toFixed(2)}|${Number(mio).toFixed(2)}`;
+async function casosIgnorados(bizId) {
+  await asegurarIgnorados();
+  const { rows } = await pool.query('SELECT insumo_id, negocio, precio_otro, precio_mio FROM compras_ignorados WHERE business_id = $1', [bizId]);
+  return new Set(rows.map((r) => claveCaso(r.insumo_id, r.negocio, r.precio_otro, r.precio_mio)));
+}
+
+// Equivalencias (Diego 11/12/2026: «muestre el nombre del insumo del que lo paga menos, porque estás comparando
+// peras con manzanas, e incluso se pueda cambiar la equivalencia»). Por organización: este insumo NO es aquel
+// (mismo = false, no se compara más) o SÍ es aquel (mismo = true, se usa ese aunque el nombre no se parezca).
+let tablaEquiv = null;
+const asegurarEquiv = () => (tablaEquiv ||= pool.query(`
+  CREATE TABLE IF NOT EXISTS compras_equivalencias (
+    id serial PRIMARY KEY, organization_id int NOT NULL, insumo_id int NOT NULL, otro_insumo_id int NOT NULL,
+    mismo boolean NOT NULL, user_id int, created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (organization_id, insumo_id, otro_insumo_id))`).catch((e) => { tablaEquiv = null; throw e; }));
+async function equivalencias(orgId, insumoIds = null) {
+  await asegurarEquiv();
+  const { rows } = await pool.query(
+    `SELECT insumo_id, otro_insumo_id, mismo FROM compras_equivalencias WHERE organization_id = $1 ${insumoIds ? 'AND insumo_id = ANY($2::int[])' : ''}`,
+    insumoIds ? [orgId, insumoIds] : [orgId]);
+  const m = new Map();
+  for (const r of rows) {
+    const e = m.get(Number(r.insumo_id)) || { no: new Set(), si: new Set() };
+    (r.mismo ? e.si : e.no).add(Number(r.otro_insumo_id));
+    m.set(Number(r.insumo_id), e);
+  }
+  return m;
+}
+const SIN_EQUIV = { no: new Set(), si: new Set() };
 
 const DIAS_HISTORIA = 400;
 const BASE_PROVEEDOR_PANEL = 9000000000;
@@ -231,6 +273,8 @@ async function buscar(req) {
     const nombres = new Map(ctx.negocios.map((b) => [Number(b.id), b.name]));
     const cands = await candidatosOtrosClientes(ctx);
     const alic = await alicuotas(ctx.activoId, rows.map((r) => Number(r.id)));
+    const ignorados = await casosIgnorados(ctx.activoId);
+    const equiv = await equivalencias(ctx.negocios[0].organization_id);
     const porId = new Map(rows.map((r) => [Number(r.id), r]));
     insumos = insumos.filter((x) => x.gasto90 != null && x.precio != null).map((x) => {
       const r = porId.get(x.id);
@@ -238,8 +282,10 @@ async function buscar(req) {
       const mio = Number(r.unit_neto);
       const ofertas = [];
       if (r.otros_neto != null) ofertas.push({ negocio: nombres.get(Number(r.otros_biz)) || 'Otro negocio tuyo', unit: Number(r.otros_neto), propio: true });
-      for (const o of otrosDesdeCandidatos(r, cands)) ofertas.push({ negocio: o.negocio, unit: o.unitNeto });
-      const mejor = ofertas.filter((o) => o.unit > 0 && PRECIO_CREIBLE(o.unit, mio)).sort((a, b) => a.unit - b.unit)[0];
+      for (const o of otrosDesdeCandidatos(r, cands, equiv.get(Number(r.id)))) ofertas.push({ negocio: o.negocio, unit: o.unitNeto, insumo: o.insumo, insumoId: o.insumoId, orgId: o.orgId, elegido: o.elegido });
+      const mejor = ofertas
+        .filter((o) => o.unit > 0 && PRECIO_CREIBLE(o.unit, mio) && !ignorados.has(claveCaso(x.id, o.negocio, o.unit, mio)))
+        .sort((a, b) => a.unit - b.unit)[0];
       if (!mejor || !(mejor.unit < mio * 0.99)) return null;
       const a = alic.get(Number(x.id)) || 0;
       return {
@@ -250,6 +296,10 @@ async function buscar(req) {
           // (10,5 % la carne, 21 % la bebida…), para comparar «con IVA» sin mezclar.
           precio: mejor.unit * f, precioNeto: mejor.unit * f, precioIva: mejor.unit * f * (1 + a), alicuota: a,
           miNeto: mio * f, diferencia: mejor.unit / mio - 1,
+          // Por unidad base, para «Ignorar este caso».
+          unitOtro: mejor.unit, unitMio: mio,
+          // El insumo del otro cliente con que se compara (en tus negocios es el mismo insumo de la organización).
+          insumoOtro: mejor.propio ? null : mejor.insumo, insumoOtroId: mejor.insumoId || null, orgOtro: mejor.orgId || null, elegido: !!mejor.elegido,
         },
         // Lo que te ahorrarías por mes comprando lo mismo que en los últimos 90 días a ese precio (sin impuestos).
         ahorroMes: Math.round(((mio - mejor.unit) * (Number(r.cant90) || 0)) / 3),
@@ -420,14 +470,27 @@ async function candidatosOtrosClientes(ctx) {
   return rows;
 }
 // De los candidatos, el más parecido de cada organización (misma unidad base y nombre completo).
-function otrosDesdeCandidatos(insumo, rows) {
+function otrosDesdeCandidatos(insumo, rows, eq = SIN_EQUIV) {
   const { mejorInsumo, UNIDAD } = require('./comprasListaPrecios');
   const uMia = UNIDAD(insumo.unidad_med || '');
   if (!uMia) return [];
   const raices = raicesDe(insumo.nombre);
-  if (!raices.length) return [];
+  const out = [];
+  const forzadas = new Set();
+  // Las equivalencias elegidas por el usuario mandan: ese insumo, aunque el nombre no se parezca.
+  for (const r of rows) {
+    if (!eq.si.has(Number(r.id))) continue;
+    const u = UNIDAD(r.unidad_med || '');
+    if (!u || u.base !== uMia.base) continue;
+    forzadas.add(r.organization_id);
+    const fU = u.f / uMia.f;
+    out.push({ negocio: r.negocio, insumo: r.nombre, insumoId: Number(r.id), orgId: r.organization_id, elegido: true, fecha: r.fecha,
+      unitNeto: Number(r.neto) / fU, unitIva: Number(r.con_iva) / fU });
+  }
+  if (!raices.length) return out;
   const porOrg = new Map();
   for (const r of rows) {
+    if (forzadas.has(r.organization_id) || eq.no.has(Number(r.id))) continue;
     const nom = sinTildes(r.nombre);
     if (!raices.some((w) => nom.includes(w)) || !mismoTamano(insumo.nombre, r.nombre)) continue;
     const u = UNIDAD(r.unidad_med || '');
@@ -436,11 +499,10 @@ function otrosDesdeCandidatos(insumo, rows) {
     lista.push({ ...r, factorU: u.f / uMia.f });
     porOrg.set(r.organization_id, lista);
   }
-  const out = [];
   for (const cands of porOrg.values()) {
     const m = mejorInsumo({ producto: insumo.nombre, buscar: '' }, cands);
     if (!m || !m.completo) continue;
-    out.push({ negocio: m.ins.negocio, insumo: m.ins.nombre, fecha: m.ins.fecha,
+    out.push({ negocio: m.ins.negocio, insumo: m.ins.nombre, insumoId: Number(m.ins.id), orgId: m.ins.organization_id, fecha: m.ins.fecha,
       unitNeto: Number(m.ins.neto) / m.ins.factorU, unitIva: Number(m.ins.con_iva) / m.ins.factorU });
   }
   return out;
@@ -450,6 +512,7 @@ async function otrosClientes(ctx, insumo) {
   const { mejorInsumo, UNIDAD } = require('./comprasListaPrecios');
   const uMia = UNIDAD(insumo.unidad_med || '');
   if (!uMia) return [];
+  const eq = (await equivalencias(ctx.negocios[0].organization_id, [Number(insumo.id)])).get(Number(insumo.id)) || SIN_EQUIV;
   const palabras = sinTildes(insumo.nombre).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 4 && !/\d/.test(w)).slice(0, 4)
     .map((w) => (w.length > 5 ? w.replace(/(es|s)$/, '') : w)); // «huevos» busca también «huevo»
   if (!palabras.length) return [];
@@ -458,7 +521,7 @@ async function otrosClientes(ctx, insumo) {
        SELECT i.id, i.nombre, i.unidad_med, b.organization_id
          FROM insumos i JOIN app_businesses b ON b.id = i.business_id
         WHERE b.organization_id <> $1 AND COALESCE(i.estado, 'activo') <> 'discontinuado'
-          AND unaccent(lower(i.nombre)) LIKE ANY($2::text[])
+          AND (unaccent(lower(i.nombre)) LIKE ANY($2::text[]) OR i.id = ANY($3::int[]))
      )
      SELECT DISTINCT ON (pi.insumo_id) cand.id, cand.nombre, cand.unidad_med, cand.organization_id,
             pi.fecha, pi.business_id, b.name AS negocio, p.proveedor_id,
@@ -469,20 +532,24 @@ async function otrosClientes(ctx, insumo) {
        JOIN app_businesses b ON b.id = pi.business_id AND b.organization_id = cand.organization_id
        LEFT JOIN purchases p ON p.id = pi.purchase_id AND p.business_id = pi.business_id
       ORDER BY pi.insumo_id, pi.fecha DESC, pi.id DESC`,
-    [ctx.negocios[0].organization_id, palabras.map((w) => `%${w}%`)]
+    [ctx.negocios[0].organization_id, palabras.map((w) => `%${w}%`), [...eq.si]]
   );
   // Por organización, el insumo que mejor se parece (y con la misma unidad base).
   const porOrg = new Map();
+  const forzado = new Map();
   for (const r of rows) {
     const u = UNIDAD(r.unidad_med || '');
-    if (!u || u.base !== uMia.base || !mismoTamano(insumo.nombre, r.nombre)) continue;
+    if (!u || u.base !== uMia.base) continue;
+    if (eq.si.has(Number(r.id))) { forzado.set(r.organization_id, { ...r, factorU: u.f / uMia.f }); continue; }
+    if (eq.no.has(Number(r.id)) || !mismoTamano(insumo.nombre, r.nombre)) continue;
     const lista = porOrg.get(r.organization_id) || [];
     lista.push({ ...r, factorU: u.f / uMia.f });
     porOrg.set(r.organization_id, lista);
   }
+  for (const org of forzado.keys()) if (!porOrg.has(org)) porOrg.set(org, []);
   const out = [];
   for (const [org, cands] of porOrg) {
-    const m = mejorInsumo({ producto: insumo.nombre, buscar: '' }, cands);
+    const m = forzado.has(org) ? { ins: forzado.get(org), completo: true } : mejorInsumo({ producto: insumo.nombre, buscar: '' }, cands);
     if (!m || !m.completo) continue;
     const r = m.ins;
     let proveedor = null;
@@ -493,11 +560,102 @@ async function otrosClientes(ctx, insumo) {
     }
     // Precio por la unidad base del insumo propio (kg contra kg, aunque el otro cargue en gramos).
     out.push({
-      negocio: r.negocio, insumo: r.nombre, fecha: r.fecha, proveedor,
+      negocio: r.negocio, insumo: r.nombre, insumoId: Number(r.id), orgId: org, elegido: forzado.has(org), fecha: r.fecha, proveedor,
       unitNeto: Number(r.neto) / r.factorU, unitIva: Number(r.con_iva) / r.factorU,
     });
   }
   return out;
+}
+
+// POST / DELETE /api/insumos/:id/precios-compra/ignorar {negocio, unitOtro, unitMio}: ignora (o vuelve a
+// mostrar) ese caso de «Más barato en otro» en el negocio activo. Deja aviso en Notificaciones.
+async function ignorar(req, volver = false) {
+  const ctx = await contexto(req);
+  if (ctx.error) return { status: 400, body: { ok: false, error: ctx.error } };
+  const insumoId = Number(req.params.id);
+  const { negocio, unitOtro, unitMio } = req.body || {};
+  if (!insumoId || !negocio || !(Number(unitOtro) > 0) || !(Number(unitMio) > 0)) return { status: 400, body: { ok: false, error: 'datos_incompletos' } };
+  await asegurarIgnorados();
+  const ins = (await pool.query('SELECT nombre FROM insumos WHERE id = $1 AND business_id = $2', [insumoId, ctx.principalId])).rows[0];
+  if (!ins) return { status: 404, body: { ok: false, error: 'insumo_no_encontrado' } };
+  const args = [ctx.activoId, insumoId, String(negocio), Number(unitOtro).toFixed(2), Number(unitMio).toFixed(2)];
+  if (volver) {
+    await pool.query('DELETE FROM compras_ignorados WHERE business_id = $1 AND insumo_id = $2 AND negocio = $3 AND precio_otro = $4 AND precio_mio = $5', args);
+  } else {
+    await pool.query(`INSERT INTO compras_ignorados (business_id, insumo_id, negocio, precio_otro, precio_mio, user_id)
+      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`, [...args, Number(req.user?.id) || null]);
+  }
+  avisarAbm(req, {
+    businessId: ctx.activoId, type: 'compras_ignorar',
+    title: volver ? `Vuelve a mostrarse: ${ins.nombre} más barato en ${negocio}` : `Ignorado: ${ins.nombre} más barato en ${negocio}`,
+    metadata: { insumoId, negocio },
+  });
+  return { status: 200, body: { ok: true } };
+}
+
+// GET /api/insumos/:id/precios-compra/candidatos?org=&q= — insumos de esa otra organización con compras en
+// 120 días y la misma unidad base, para elegir la equivalencia. Los que comparten una palabra, primero.
+async function candidatos(req) {
+  const ctx = await contexto(req);
+  if (ctx.error) return { status: 400, body: { ok: false, error: ctx.error } };
+  const { UNIDAD } = require('./comprasListaPrecios');
+  const insumoId = Number(req.params.id);
+  const org = Number(req.query.org);
+  const ins = (await pool.query('SELECT id, nombre, unidad_med FROM insumos WHERE id = $1 AND business_id = $2', [insumoId, ctx.principalId])).rows[0];
+  if (!ins || !org) return { status: 404, body: { ok: false, error: 'insumo_no_encontrado' } };
+  if (org === Number(ctx.negocios[0].organization_id)) return { status: 400, body: { ok: false, error: 'misma_organizacion' } };
+  const uMia = UNIDAD(ins.unidad_med || '');
+  const eq = (await equivalencias(ctx.negocios[0].organization_id, [insumoId])).get(insumoId) || SIN_EQUIV;
+  const rows = (await candidatosOtrosClientes(ctx)).filter((r) => r.organization_id === org);
+  const raices = raicesDe(ins.nombre);
+  const q = sinTildes(req.query.q || '').trim();
+  const lista = rows.map((r) => {
+    const u = UNIDAD(r.unidad_med || '');
+    if (!uMia || !u || u.base !== uMia.base) return null;
+    const nom = sinTildes(r.nombre);
+    if (q && !nom.includes(q)) return null;
+    const fU = u.f / uMia.f;
+    return { id: Number(r.id), nombre: r.nombre, negocio: r.negocio, fecha: r.fecha, unitNeto: Number(r.neto) / fU,
+      parecido: raices.filter((w) => nom.includes(w)).length, elegido: eq.si.has(Number(r.id)), descartado: eq.no.has(Number(r.id)) };
+  }).filter(Boolean).sort((a, b) => Number(b.elegido) - Number(a.elegido) || b.parecido - a.parecido || a.nombre.localeCompare(b.nombre)).slice(0, 40);
+  return { status: 200, body: { ok: true, insumo: { id: insumoId, nombre: ins.nombre }, candidatos: lista } };
+}
+
+// POST /api/insumos/:id/precios-compra/equivalencia {otroInsumoId, mismo, anteriorId?}: «sí es este» (mismo
+// true; el anterior queda como «no es») o «no es este» (mismo false). DELETE {otroInsumoId}: vuelve a lo automático.
+async function equivalencia(req, borrar = false) {
+  const ctx = await contexto(req);
+  if (ctx.error) return { status: 400, body: { ok: false, error: ctx.error } };
+  const insumoId = Number(req.params.id);
+  const org = Number(ctx.negocios[0].organization_id);
+  const { otroInsumoId, mismo, anteriorId } = req.body || {};
+  const otro = Number(otroInsumoId);
+  const ins = (await pool.query('SELECT nombre FROM insumos WHERE id = $1 AND business_id = $2', [insumoId, ctx.principalId])).rows[0];
+  const suyo = (await pool.query(
+    'SELECT i.nombre, b.organization_id FROM insumos i JOIN app_businesses b ON b.id = i.business_id WHERE i.id = $1', [otro])).rows[0];
+  if (!ins || !suyo || Number(suyo.organization_id) === org) return { status: 404, body: { ok: false, error: 'insumo_no_encontrado' } };
+  await asegurarEquiv();
+  const guardar = (id, m) => pool.query(`INSERT INTO compras_equivalencias (organization_id, insumo_id, otro_insumo_id, mismo, user_id)
+    VALUES ($1, $2, $3, $4, $5) ON CONFLICT (organization_id, insumo_id, otro_insumo_id) DO UPDATE SET mismo = EXCLUDED.mismo, user_id = EXCLUDED.user_id, created_at = now()`,
+    [org, insumoId, id, m, Number(req.user?.id) || null]);
+  if (borrar) {
+    await pool.query('DELETE FROM compras_equivalencias WHERE organization_id = $1 AND insumo_id = $2 AND otro_insumo_id = $3', [org, insumoId, otro]);
+  } else if (mismo) {
+    // Un solo «sí es» por organización: el que estaba elegido de esa misma organización pasa a «no es».
+    await pool.query(`UPDATE compras_equivalencias e SET mismo = false FROM insumos i JOIN app_businesses b ON b.id = i.business_id
+      WHERE e.organization_id = $1 AND e.insumo_id = $2 AND e.mismo AND i.id = e.otro_insumo_id AND b.organization_id = $3 AND e.otro_insumo_id <> $4`,
+      [org, insumoId, Number(suyo.organization_id), otro]);
+    await guardar(otro, true);
+    if (Number(anteriorId) && Number(anteriorId) !== otro) await guardar(Number(anteriorId), false);
+  } else {
+    await guardar(otro, false);
+  }
+  avisarAbm(req, {
+    businessId: ctx.activoId, type: 'compras_equivalencia',
+    title: borrar ? `Equivalencia automática: ${ins.nombre}` : mismo ? `Equivalencia: ${ins.nombre} = ${suyo.nombre}` : `No es el mismo: ${ins.nombre} ≠ ${suyo.nombre}`,
+    metadata: { insumoId, otroInsumoId: otro, mismo: !!mismo },
+  });
+  return { status: 200, body: { ok: true } };
 }
 
 const responder = (fn) => async (req, res) => {
@@ -510,4 +668,4 @@ const responder = (fn) => async (req, res) => {
   }
 };
 
-module.exports = { buscar: responder(buscar), ficha: responder(ficha), envaseDe, parecidos, sonido, lejania, sinTildes, contexto, responder, IMP_IVA };
+module.exports = { buscar: responder(buscar), ficha: responder(ficha), ignorar: responder((r) => ignorar(r)), candidatos: responder(candidatos), equivalencia: responder((r) => equivalencia(r)), borrarEquivalencia: responder((r) => equivalencia(r, true)), dejarDeIgnorar: responder((r) => ignorar(r, true)), envaseDe, parecidos, sonido, lejania, sinTildes, contexto, responder, IMP_IVA };
