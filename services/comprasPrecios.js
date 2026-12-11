@@ -453,7 +453,7 @@ const raicesDe = (nombre) => sinTildes(nombre).split(/[^a-z0-9ñ]+/).filter((w) 
 // Mismo producto entre clientes (Diego 11/12/2026: «estás comparando peras con manzanas»: Tomate cherry
 // contra TOMATE, Queso reggianito contra QUESO AZUL). Todas mis palabras tienen que estar en el otro, o todas
 // las del otro (si son 2 o más, ej. «Panceta ahumada» contra PANCETA AHUMADA FRIPASA) en el mío; y si los dos
-// dicen un número (750, 500), tiene que ser el mismo.
+// dicen un número (750, 500), tiene que ser el mismo. Con una sola palabra de más como mucho.
 const PALABRAS_FUERA = new Set(['del', 'los', 'las', 'por', 'con', 'sin', 'para', 'unid', 'unidad', 'unidades', 'kilo', 'kilos', 'litro', 'litros', 'pack', 'caja', 'bolsa']);
 const palabrasDe = (t) => sinTildes(t).split(/[^a-z0-9ñ]+/)
   .filter((w) => w.length >= 3 && !/\d/.test(w) && !PALABRAS_FUERA.has(w))
@@ -466,7 +466,10 @@ function mismoProducto(mio, suyo) {
   if (!a.length || !b.length) return false;
   const na = numerosDe(mio); const nb = numerosDe(suyo);
   if (na.length && nb.length && !na.some((x) => nb.includes(x))) return false;
-  return contiene(a, b) || (b.length >= 2 && contiene(b, a));
+  // A lo sumo una palabra de más («Gatorade 500 blue» = GATORADE 500ML COOL BLUE), y ninguna si un nombre es de
+  // una sola palabra («Agua» ≠ «Agua con gas», «Coca» ≠ «Coca-Cola Zero», «Bowl» ≠ «Bondiola BBQ Bowl»).
+  const deMas = (x, y) => y.length - x.length <= (x.length === 1 ? 0 : 1);
+  return (contiene(a, b) && deMas(a, b)) || (b.length >= 2 && contiene(b, a) && deMas(b, a));
 }
 const PRECIO_CREIBLE = (otro, mio) => otro >= mio * 0.5 && otro <= mio * 3;
 
