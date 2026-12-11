@@ -5,9 +5,9 @@
 //
 // Método ÚNICO (Diego 30/10/2026: "tenemos que tener un único método que contemple todo"):
 //    cada día que falta = lo que suele vender ese día de la semana (8 semanas)
-//    × ESTACIONALIDAD (cuánto se apartó ese mismo tramo del mes, en los 2 años
-//    anteriores, de lo que su propia base de 8 semanas decía: vacaciones de
-//    invierno, diciembre, etc.; con menos de 10 días por delante pesa de a poco) ×
+//    × ESTACIONALIDAD DEL DÍA (desde 11/12/2026: la semana que rodea a «la misma vez en el
+//    mes» —3er domingo ↔ 3er domingo— en los 2 años anteriores, contra lo que decía su propia
+//    base de 8 semanas: vacaciones de invierno, día del padre, diciembre; antes era por tramos) ×
 //    RITMO del mes contra lo esperado con esa estacionalidad, frenado al principio
 //    del mes (con pocos días pesa poco).
 //    Backtest con las ventas reales 2025–sep 2026, cortando los días 5/10/15/20/25:
@@ -44,7 +44,6 @@ const VENTANA_DIAS = 56; // 8 semanas
 const MESES_BACKTEST = 6;
 const ANIOS_ESTACIONALIDAD = 2;
 const FRENO_RITMO = 14; // con d días del mes, el ritmo pesa d / (d + 14)
-const FRENO_ESTACIONAL = 10; // la estacionalidad del resto pesa entera con 10+ días por delante
 
 const DIA_MS = 86_400_000;
 
@@ -101,30 +100,54 @@ function promedioPorDia(s, corteMs, cal = null) {
   return suma.map((v, i) => (cant[i] > 0 ? v / cant[i] : promGeneral));
 }
 
-// Estacionalidad del mes de `corteMs` cortado el día `dia`: en cada uno de los años anteriores, lo que
-// vendió el tramo hasta el corte y el resto del mes contra lo que decía su base de 8 semanas.
-// Media geométrica de los años con historia completa, acotada a 0,5–2. null si no hay años.
-function estacionalidad(s, anio, mes, dia, cal = null) {
-  const hasta = [];
-  const resto = [];
+// «La misma vez en el mes» k años antes (Diego 11/12/2026: «hay eventos que arrancan los lunes… el día
+// del padre es el tercer domingo de junio»): mismo día de la semana y misma vez dentro del mes. El 3er
+// domingo de junio se compara con el 3er domingo de junio; si ese año no hay 5to, el 4to.
+function mismaVezEnElMes(ms, k) {
+  const d = new Date(ms);
+  const anio = d.getUTCFullYear() - k;
+  const mes = d.getUTCMonth();
+  const vez = Math.ceil(d.getUTCDate() / 7);
+  const primero = new Date(Date.UTC(anio, mes, 1)).getUTCDay();
+  let dia = 1 + ((d.getUTCDay() - primero + 7) % 7) + 7 * (vez - 1);
+  if (dia > diasDelMes(anio, mes + 1)) dia -= 7;
+  return Date.UTC(anio, mes, dia);
+}
+
+// Estacionalidad día por día (reemplaza a la de tramos del 30/10): cada día vale lo que vendió la semana
+// que rodea a «la misma vez en el mes» en los 2 años anteriores, contra lo que decía su base de 8 semanas
+// ese año. La semana entera (y no el día solo) para que un pico de un día no se lleve todo; sin cruzar
+// al mes de al lado (si julio vende el doble, los últimos días de junio no lo heredan).
+// Backtest ventas reales 2024–nov 2026, cortes 5/10/15/20/25 (11/12/2026), error medio:
+//   Bar 6,2% → 5,9%, FC 7,1% → 6,7%, Comercio 5,8% → 5,2%; en julio y diciembre FC 8,4% → 7,6%,
+//   Comercio 7,6% → 6,5%, Bar 4,9% → 4,8%. Devuelve null si no hay años con historia.
+function estacionalidadDiaria(s, corteMs, cal = null) {
+  const bases = [];
   for (let k = 1; k <= ANIOS_ESTACIONALIDAD; k++) {
-    const dm = diasDelMes(anio - k, mes);
-    const ini = Date.UTC(anio - k, mes - 1, 1);
-    const corte = Date.UTC(anio - k, mes - 1, Math.min(dia, dm));
-    const fin = Date.UTC(anio - k, mes - 1, dm);
-    if (corte - (VENTANA_DIAS - 1) * DIA_MS < s.primerDia) continue;
-    const p = promedioPorDia(s, corte, cal);
-    let bH = 0, bR = 0;
-    for (let ms = ini; ms <= corte; ms += DIA_MS) bH += p[dow(ms)];
-    for (let ms = corte + DIA_MS; ms <= fin; ms += DIA_MS) bR += p[dow(ms)];
-    const aH = sumaRango(s, ini, corte), aR = sumaRango(s, corte + DIA_MS, fin);
-    if (bH > 0 && aH > 0) hasta.push(aH / bH);
-    if (bR > 0 && aR > 0) resto.push(aR / bR);
+    const c = mismaVezEnElMes(corteMs, k);
+    if (c - (VENTANA_DIAS - 1) * DIA_MS < s.primerDia) continue;
+    bases.push({ k, prom: promedioPorDia(s, c, cal) });
   }
-  if (!hasta.length && !resto.length) return null;
-  const gm = (xs) => (xs.length ? Math.exp(xs.reduce((a, b) => a + Math.log(b), 0) / xs.length) : 1);
-  const acotar = (x) => Math.min(2, Math.max(0.5, x));
-  return { hasta: acotar(gm(hasta)), resto: acotar(gm(resto)) };
+  if (!bases.length) return null;
+  const cache = new Map();
+  return (ms) => {
+    if (cache.has(ms)) return cache.get(ms);
+    let logs = 0, n = 0;
+    for (const { k, prom } of bases) {
+      const centro = mismaVezEnElMes(ms, k);
+      let real = 0, base = 0;
+      const mesCentro = new Date(centro).getUTCMonth();
+      for (let j = -3; j <= 3; j++) {
+        const t = centro + j * DIA_MS;
+        if (new Date(t).getUTCMonth() !== mesCentro) continue; // la semana no cruza al mes de al lado
+        real += venta(s, t); base += prom[dow(t)];
+      }
+      if (real > 0 && base > 0) { logs += Math.log(real / base); n++; }
+    }
+    const v = n ? Math.min(2, Math.max(0.5, Math.exp(logs / n))) : 1;
+    cache.set(ms, v);
+    return v;
+  };
 }
 
 // Núcleo: estimación del cierre del mes de `corteMs` usando solo datos hasta el corte.
@@ -139,11 +162,18 @@ function estimar(s, corteMs, metodo = "semanas", cal = null) {
 
   const prom = promedioPorDia(s, corteMs, conCal);
 
+  // Método único: estacionalidad día por día (1 sin años anteriores).
+  const comoUnico = metodo === "unico" || metodo === "calendario";
+  const est = comoUnico ? estacionalidadDiaria(s, corteMs, conCal) : null;
+  const E = (ms) => (est ? est(ms) : 1);
+
   let esperadoHasta = 0;
+  let esperadoHastaEst = 0;
   const sumaMes = new Array(7).fill(0);
   const cantMes = new Array(7).fill(0);
   for (let ms = inicioMes; ms <= corteMs; ms += DIA_MS) {
     esperadoHasta += prom[dow(ms)] * F(ms);
+    esperadoHastaEst += prom[dow(ms)] * F(ms) * E(ms);
     sumaMes[dow(ms)] += venta(s, ms);
     cantMes[dow(ms)] += 1;
   }
@@ -152,27 +182,27 @@ function estimar(s, corteMs, metodo = "semanas", cal = null) {
   const diasMes = diasDelMes(anio, mes);
   const diasTranscurridos = Math.round((corteMs - inicioMes) / DIA_MS) + 1;
 
-  // Método único: base × estacionalidad × ritmo frenado.
-  const comoUnico = metodo === "unico" || metodo === "calendario";
-  const est = comoUnico ? estacionalidad(s, anio, mes, diasTranscurridos, conCal) : null;
-  const ritmoBruto = esperadoHasta > 0 ? facturado / (esperadoHasta * (est?.hasta ?? 1)) : 1;
+  // Método único: base × estacionalidad del día × ritmo del mes (contra lo esperado con esa
+  // estacionalidad), frenado al principio del mes.
+  const ritmoBruto = esperadoHastaEst > 0 ? facturado / esperadoHastaEst : 1;
   const ritmoEstacional = 1 + (ritmoBruto - 1) * (diasTranscurridos / (diasTranscurridos + FRENO_RITMO));
 
-  // Con pocos días por delante la estacionalidad de ese tramo es ruidosa (2-3 días de otro año): pesa
-  // de a poco, entera recién con 10+ días restantes (backtest: mejora los cortes del 25 en adelante).
-  const restantes = diasMes - diasTranscurridos;
-  const estResto = est ? 1 + (est.resto - 1) * Math.min(1, restantes / FRENO_ESTACIONAL) : 1;
   let restante = 0;
+  let baseResto = 0;
+  let estResto = 0;
   for (let ms = corteMs + DIA_MS; ms <= finMes; ms += DIA_MS) {
     const d = dow(ms);
-    restante += comoUnico ? prom[d] * estResto * ritmoEstacional * F(ms)
+    baseResto += prom[d] * F(ms);
+    estResto += prom[d] * F(ms) * E(ms);
+    restante += comoUnico ? prom[d] * E(ms) * ritmoEstacional * F(ms)
       : metodo === "dias_mes" && cantMes[d] > 0 ? sumaMes[d] / cantMes[d] : prom[d] * ritmo;
   }
 
   return {
     anio, mes, inicioMes, finMes, diasMes, diasTranscurridos,
     facturado, ritmo, restante, proyeccion: facturado + restante,
-    estacional: est ? estResto : null, ritmoEstacional,
+    // Cuánto pesa la estacionalidad en lo que falta (promedio ponderado; para el tooltip).
+    estacional: est ? (baseResto > 0 ? estResto / baseResto : 1) : null, ritmoEstacional,
     reglaDeTres: diasTranscurridos > 0 ? (facturado / diasTranscurridos) * diasMes : 0,
   };
 }
@@ -186,7 +216,7 @@ function armarCalendario(s, fechas) {
   if (!fechas || !fechas.length) return null;
   const tipo = new Map(); // fecha → clave
   const nombre = new Map();
-  const norm = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const norm = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const clave = (f) => (f.tipo === "prefer" ? "vispera" : f.tipo === "evento" ? `evento:${norm(f.nombre)}` : f.tipo);
   const poner = (fecha, f) => { if (!tipo.has(fecha)) { tipo.set(fecha, clave(f)); nombre.set(fecha, f.nombre || null); } };
   for (const f of fechas) {
