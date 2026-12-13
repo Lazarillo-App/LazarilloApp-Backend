@@ -1,4 +1,4 @@
--- 193_ia_clientes.sql
+-- 195_ia_clientes.sql
 -- Integración de Inteligencia Artificial (Google Gemini, BYOK por cliente) con jerarquía
 -- Organización -> Negocio -> Sucursal, topes diarios anti-mal-uso y registro de vista previa.
 -- Migración estrictamente aditiva e idempotente.
