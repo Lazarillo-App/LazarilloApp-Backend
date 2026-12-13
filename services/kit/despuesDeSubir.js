@@ -16,7 +16,7 @@
 
 const TRANQUILO_MS = Number(process.env.KIT_LEER_TRANQUILO_MS) || 4 * 60_000;
 const REINTENTO_MS = 15 * 60_000;
-const RE_RECETAS = /^i(12|25|80)_/;
+const RE_RECETAS = /^i(12|25|80|27)_/;
 
 const pendientes = new Map(); // businessId → { timer, recetas }
 

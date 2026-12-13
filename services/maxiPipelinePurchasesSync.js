@@ -68,22 +68,26 @@ async function resolverTablasDelAnio(schema, prefijo) {
 // (envase1/2/3 + neto1/2/3 por código, ej. X6→6) junto con i25/i80 — no
 // hace falta pedirle nada nuevo, se cruza acá mismo.
 // Devuelve Map<codigo, Map<envase, factor>>.
-async function construirFactoresEnvase(schema) {
+async function construirMaestroM0(schema) {
   const { rows } = await pool.query(
-    `SELECT codigo, envase1, neto1, envase2, neto2, envase3, neto3
+    `SELECT codigo, precio, envase1, neto1, envase2, neto2, envase3, neto3
        FROM "${schema}".m0_listado_de_insumos_con_discontinuados`
   );
-  const porCodigo = new Map();
+  const factoresPorCodigo = new Map();
+  const preciosM0 = new Map();
   for (const r of rows) {
+    const cod = Number(r.codigo);
+    const p = Number(r.precio);
+    if (Number.isFinite(cod) && Number.isFinite(p) && p > 0) preciosM0.set(cod, p);
     const envases = new Map();
     for (const [envase, neto] of [[r.envase1, r.neto1], [r.envase2, r.neto2], [r.envase3, r.neto3]]) {
       const label = String(envase ?? '').trim();
       const factor = Number(neto);
       if (label && Number.isFinite(factor) && factor > 0) envases.set(label, factor);
     }
-    if (envases.size) porCodigo.set(Number(r.codigo), envases);
+    if (envases.size) factoresPorCodigo.set(cod, envases);
   }
-  return porCodigo;
+  return { factoresPorCodigo, preciosM0 };
 }
 
 // Factor real para una línea puntual — 1 si no hay envase cargado o no
@@ -204,7 +208,7 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
     return { pdv, branchId, facturas: 0, items: 0, sinInsumo: 0, pagos: pagosResultado };
   }
 
-  const factoresPorCodigo = await construirFactoresEnvase(schema);
+  const { factoresPorCodigo, preciosM0 } = await construirMaestroM0(schema);
 
   // Mismo número, distinto proveedor (usuaria 02/12/2026, Comercio): en MaxiRest dos tickets de dos
   // proveedores pueden tener el mismo tipo + número (los cargan con la fecha como número: Z-1252-24112026
@@ -316,7 +320,7 @@ async function syncComprasDePdv(businessId, { pdv, schema, branchId }, insumoMap
     return { pdv, branchId, facturas: facturas.length, salteadasPanel, fechasDeFactura, items: filas.length, sinInsumo, repetidas, pagos: pagosResultado };
   }
 
-  const resultadoCompras = await upsertPurchasesBatch(businessId, facturas, insumoMap, branchId);
+  const resultadoCompras = await upsertPurchasesBatch(businessId, facturas, insumoMap, branchId, { preciosM0 });
 
   // La compra vieja que juntaba los tickets repetidos (clave sin proveedor) se borra: sus renglones ya
   // entraron arriba, cada uno con su proveedor. Solo las de MaxiRest; las del Panel no se tocan.

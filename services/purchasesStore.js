@@ -73,12 +73,33 @@ async function actualizarPreciosDeInsumos(client, { businessId, insumosBizId = b
   return idsActualizados.length;
 }
 
-async function upsertPurchasesBatch(businessId, facturas, insumoMap, branchId = null) {
+const RATIO_DESCARTE_MATCH = 10;
+
+// Decide si una línea de compra pierde su insumo_id por probable cruce de código con un gasto
+// administrativo. Si el precio coincide con el maestro m0 del POS (ratio < 3), es compra real de
+// ese insumo aunque la mediana vieja haya quedado atrás (ej. inflación o cambio de envase); sin
+// respaldo de m0, solo se descarta ante un salto extremo (>= 10x) para no bloquear para siempre
+// las compras nuevas de un insumo que subió >= 3x.
+function debeDescartarMatchInsumo({ precioUnitario, mediana, precioM0 = null, source = null }) {
+  if (source === 'lazarillo') return false;
+  const p = Number(precioUnitario);
+  const med = Number(mediana);
+  if (!(p > 0) || !(med > 0)) return false;
+  const m0 = Number(precioM0);
+  if (m0 > 0) {
+    const ratioM0 = Math.max(p / m0, m0 / p);
+    if (ratioM0 < RATIO_PRECIO_SOSPECHOSO) return false;
+  }
+  const ratioMed = Math.max(p / med, med / p);
+  return ratioMed >= RATIO_DESCARTE_MATCH;
+}
+
+async function upsertPurchasesBatch(businessId, facturas, insumoMap, branchId = null, opts = {}) {
   if (!facturas?.length) return { inserted: 0, updated: 0, items: 0, batch_id: generateBatchId() };
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const r = await upsertPurchasesEnCliente(client, businessId, facturas, insumoMap, branchId);
+    const r = await upsertPurchasesEnCliente(client, businessId, facturas, insumoMap, branchId, opts);
     await client.query('COMMIT');
     return r;
   } catch (e) {
@@ -90,7 +111,7 @@ async function upsertPurchasesBatch(businessId, facturas, insumoMap, branchId = 
 }
 
 // Lo mismo dentro de una transacción ajena. source e insumosBizId solo los pasa la carga del Panel.
-async function upsertPurchasesEnCliente(client, businessId, facturas, insumoMap, branchId = null, { source = null, insumosBizId = businessId } = {}) {
+async function upsertPurchasesEnCliente(client, businessId, facturas, insumoMap, branchId = null, { source = null, insumosBizId = businessId, preciosM0 = null } = {}) {
   const effectiveBatchId = generateBatchId();
   let inserted = 0, updated = 0, totalItems = 0;
   {
@@ -194,10 +215,10 @@ async function upsertPurchasesEnCliente(client, businessId, facturas, insumoMap,
         // Una factura cargada en Lazarillo no tiene ese problema: el insumo lo eligió quien cargó y el
         // salto de precio ya se avisó en la carga ("×10 de la última compra"). Ahí no se descarta: si
         // no, la compra no aparecía en Recetas ni en costos (Diego 06/11/2026, Nalga en Comercio).
-        if (insumoId && source !== 'lazarillo' && precioUnitario > 0 && medianas.has(insumoId)) {
+        if (insumoId && precioUnitario > 0 && medianas.has(insumoId)) {
           const mediana = medianas.get(insumoId);
-          const ratio = Math.max(precioUnitario / mediana, mediana / precioUnitario);
-          if (ratio >= RATIO_PRECIO_SOSPECHOSO) {
+          const precioM0 = (preciosM0 && codigoMaxi != null) ? (preciosM0.get(codigoMaxi) ?? null) : null;
+          if (debeDescartarMatchInsumo({ precioUnitario, mediana, precioM0, source })) {
             insumoId = null;
             matchesDescartados++;
           }
@@ -266,4 +287,4 @@ async function upsertSuppliers(businessId, proveedores) {
   }
 }
 
-module.exports = { upsertPurchasesBatch, upsertPurchasesEnCliente, actualizarPreciosDeInsumos, facturaKeyPanel, upsertSuppliers, generateBatchId };
+module.exports = { upsertPurchasesBatch, upsertPurchasesEnCliente, actualizarPreciosDeInsumos, facturaKeyPanel, upsertSuppliers, generateBatchId, debeDescartarMatchInsumo, RATIO_DESCARTE_MATCH };

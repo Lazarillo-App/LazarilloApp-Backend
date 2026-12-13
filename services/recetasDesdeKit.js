@@ -29,7 +29,7 @@ function resumir(r) {
   return JSON.parse(JSON.stringify(r, (k, v) => (Array.isArray(v) && v.length > 5 ? `[${v.length}]` : v)));
 }
 
-async function correrRecetas(businessId, origen = 'pulso') {
+async function correrRecetas(businessId, origen = 'pulso', { solo = null } = {}) {
   const client = await pool.connect();
   let tomado = false;
   try {
@@ -40,13 +40,22 @@ async function correrRecetas(businessId, origen = 'pulso') {
     await refrescarPdvMap(); // negocios nuevos del kit vinculado (kit_pcs)
     // Ventas y compras van por separado: si una falla, la otra igual se actualiza (antes un error
     // en ventas del 204 dejaba también las compras sin actualizar).
+    const correrVentas = !solo || solo.ventas !== false;
+    const correrCompras = !solo || solo.compras !== false;
+    const correrStock = !solo || solo.stock !== false;
     const errores = [];
     let ventas = null; let compras = null;
-    try { ventas = await syncVentasDeNegocio(businessId); } catch (e) { errores.push(`ventas: ${e?.message || e}`); }
-    try { compras = await syncComprasDeNegocio(businessId); } catch (e) { errores.push(`compras: ${e?.message || e}`); }
+    if (correrVentas) {
+      try { ventas = await syncVentasDeNegocio(businessId); } catch (e) { errores.push(`ventas: ${e?.message || e}`); }
+    }
+    if (correrCompras) {
+      try { compras = await syncComprasDeNegocio(businessId); } catch (e) { errores.push(`compras: ${e?.message || e}`); }
+    }
     // Salidas de stock sin venta (informe 27, pendiente #109): no frena ventas ni compras si falla.
     let stock = null;
-    try { stock = await syncSalidasStockDeNegocio(businessId); } catch (e) { errores.push(`stock: ${e?.message || e}`); }
+    if (correrStock) {
+      try { stock = await syncSalidasStockDeNegocio(businessId); } catch (e) { errores.push(`stock: ${e?.message || e}`); }
+    }
     if (errores.length) console.error(`[recetas-kit] ${origen} ${businessId}: ${errores.join(' · ')}`);
     console.log(`[recetas-kit] ${origen} ${businessId} ${Date.now() - t0}ms`,
       JSON.stringify({ ventas: resumir(ventas), compras: resumir(compras), stock: resumir(stock) }).slice(0, 700));
@@ -87,42 +96,77 @@ function destinosPorNegocio() {
   return m;
 }
 
-// ¿El kit subió 12/25/80 de este negocio después de la última pasada a Recetas?
-async function hayNovedades(businessId, porEsquema) {
-  let ultimaCarga = null;
+// Lógica pura: compara cada carril por separado (ventas i12, compras i25/i80, stock i27).
+// Antes usaba GREATEST(ventas, compras, stock): si ventas se actualizaba sola (o pasaba bien cuando
+// compras fallaba), el reloj creía que compras ya estaba al día y nunca la volvía a sincronizar.
+function evaluarNovedadesPorCarril({ cargaVentas, cargaCompras, cargaStock, pasadaVentas, pasadaCompras, pasadaStock, tieneStock = true }) {
+  const toDate = (v) => (v ? new Date(v) : null);
+  const pendiente = (carga, pasada) => {
+    const c = toDate(carga);
+    if (!c || Number.isNaN(c.getTime())) return false;
+    const p = toDate(pasada);
+    return !p || Number.isNaN(p.getTime()) || c > p;
+  };
+  const ventas = pendiente(cargaVentas, pasadaVentas);
+  const compras = pendiente(cargaCompras, pasadaCompras);
+  const stock = (!tieneStock && !!toDate(cargaStock)) || pendiente(cargaStock, pasadaStock);
+  return { hay: ventas || compras || stock, ventas, compras, stock };
+}
+
+// ¿El kit subió 12, 25/80 o 27 de este negocio después de la última pasada de ESE carril?
+async function novedadesPorCarril(businessId, porEsquema) {
+  let cargaVentas = null;
+  let cargaCompras = null;
+  let cargaStock = null;
+  const tomarMax = (actual, nuevo) => {
+    if (!nuevo) return actual;
+    const d = new Date(nuevo);
+    return (!actual || d > actual) ? d : actual;
+  };
   for (const [schema, pdvs] of Object.entries(porEsquema)) {
     if (!/^[a-z_][a-z0-9_]*$/.test(schema)) continue;
     const { rows } = await pool.query(
-      `SELECT MAX(cargado) AS c FROM "${schema}"._cargas
-        WHERE pdv = ANY($1::text[])
-          AND (tabla LIKE 'i12\\_%' OR tabla LIKE 'i25\\_%' OR tabla LIKE 'i80\\_%' OR tabla LIKE 'i27\\_%')`,
+      `SELECT
+         MAX(cargado) FILTER (WHERE tabla LIKE 'i12\\_%') AS c_ventas,
+         MAX(cargado) FILTER (WHERE tabla LIKE 'i25\\_%' OR tabla LIKE 'i80\\_%') AS c_compras,
+         MAX(cargado) FILTER (WHERE tabla LIKE 'i27\\_%') AS c_stock
+       FROM "${schema}"._cargas
+      WHERE pdv = ANY($1::text[])`,
       [pdvs]
     );
-    const c = rows[0]?.c ? new Date(rows[0].c) : null;
-    if (c && (!ultimaCarga || c > ultimaCarga)) ultimaCarga = c;
+    cargaVentas = tomarMax(cargaVentas, rows[0]?.c_ventas);
+    cargaCompras = tomarMax(cargaCompras, rows[0]?.c_compras);
+    cargaStock = tomarMax(cargaStock, rows[0]?.c_stock);
   }
-  if (!ultimaCarga) return false;
-  // Primera vez con salidas de stock (pendiente #109): si el negocio todavía no tiene ninguna,
-  // corre una pasada aunque no haya ventas nuevas (después ya entra por la fecha de carga).
-  const { rows: st } = await pool.query('SELECT EXISTS (SELECT 1 FROM stock_salidas WHERE business_id = $1) AS hay', [businessId]).catch(() => ({ rows: [{ hay: true }] }));
-  if (!st[0]?.hay) {
-    for (const [schema, pdvs] of Object.entries(porEsquema)) {
-      if (!/^[a-z_][a-z0-9_]*$/.test(schema)) continue;
-      const { rows: c27 } = await pool.query(
-        `SELECT EXISTS (SELECT 1 FROM "${schema}"._cargas WHERE pdv = ANY($1::text[]) AND tabla LIKE 'i27\\_%') AS hay`, [pdvs]);
-      if (c27[0]?.hay) return true;
-    }
+  if (!cargaVentas && !cargaCompras && !cargaStock) {
+    return { hay: false, ventas: false, compras: false, stock: false };
   }
-  const { rows } = await pool.query(
-    `SELECT GREATEST(
-       (SELECT MAX(updated_at) FROM sales_daily_items WHERE business_id = $1 AND source = 'maxi'),
-       (SELECT MAX(synced_at) FROM purchases WHERE business_id = $1 AND source = 'maxi'),
-       (SELECT MAX(updated_at) FROM stock_salidas WHERE business_id = $1 AND source = 'maxi')
-     ) AS u`,
-    [businessId]
-  );
-  const ultimaPasada = rows[0]?.u ? new Date(rows[0].u) : null;
-  return !ultimaPasada || ultimaCarga > ultimaPasada;
+  const [stRes, pasRes] = await Promise.all([
+    pool.query('SELECT EXISTS (SELECT 1 FROM stock_salidas WHERE business_id = $1) AS hay', [businessId])
+      .catch(() => ({ rows: [{ hay: true }] })),
+    pool.query(
+      `SELECT
+         (SELECT MAX(updated_at) FROM sales_daily_items WHERE business_id = $1 AND source = 'maxi') AS p_ventas,
+         (SELECT MAX(synced_at) FROM purchases WHERE business_id = $1 AND source = 'maxi') AS p_compras,
+         (SELECT MAX(updated_at) FROM stock_salidas WHERE business_id = $1 AND source = 'maxi') AS p_stock`,
+      [businessId]
+    ),
+  ]);
+  const p = pasRes.rows[0] || {};
+  return evaluarNovedadesPorCarril({
+    cargaVentas,
+    cargaCompras,
+    cargaStock,
+    pasadaVentas: p.p_ventas,
+    pasadaCompras: p.p_compras,
+    pasadaStock: p.p_stock,
+    tieneStock: !!stRes.rows[0]?.hay,
+  });
+}
+
+async function hayNovedades(businessId, porEsquema) {
+  const n = await novedadesPorCarril(businessId, porEsquema);
+  return n.hay;
 }
 
 // La pasada del reloj: de a un negocio (no cargar la base de golpe).
@@ -138,13 +182,17 @@ async function recetasDelReloj() {
   for (const [businessId, porEsquema] of destinosPorNegocio()) {
     try {
       if (enCurso.has(businessId)) continue;
-      if (!(await hayNovedades(businessId, porEsquema))) continue;
+      const nov = await novedadesPorCarril(businessId, porEsquema);
+      if (!nov.hay) continue;
       enCurso.add(businessId);
-      try { await correrRecetas(businessId, 'reloj'); } finally { enCurso.delete(businessId); }
+      try { await correrRecetas(businessId, 'reloj', { solo: nov }); } finally { enCurso.delete(businessId); }
     } catch (e) {
       console.error(`[recetas-kit] reloj ${businessId}:`, e?.message || e);
     }
   }
 }
 
-module.exports = { correrRecetas, dispararRecetas, recetasEnCurso, recetasDelReloj, hayNovedades };
+module.exports = {
+  correrRecetas, dispararRecetas, recetasEnCurso, recetasDelReloj,
+  hayNovedades, novedadesPorCarril, evaluarNovedadesPorCarril,
+};
