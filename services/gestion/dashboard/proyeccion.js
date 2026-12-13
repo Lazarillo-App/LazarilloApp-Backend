@@ -140,6 +140,10 @@ function estacionalidadDiaria(s, corteMs, cal = null) {
       for (let j = -3; j <= 3; j++) {
         const t = centro + j * DIA_MS;
         if (new Date(t).getUTCMonth() !== mesCentro) continue; // la semana no cruza al mes de al lado
+        // Con el calendario (Diego 12/12/2026), las fechas especiales de ese año (cerrados, feriados,
+        // vísperas, eventos) no cuentan: las pone el calendario de este año, así no se descuentan dos
+        // veces. Sin calendario sí cuentan: un cierre que se repite (el 25/12) es lo único que lo avisa.
+        if (cal && cal.tipo.has(aFecha(t))) continue;
         real += venta(s, t); base += prom[dow(t)];
       }
       if (real > 0 && base > 0) { logs += Math.log(real / base); n++; }
