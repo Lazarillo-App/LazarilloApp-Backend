@@ -1,0 +1,12 @@
+[
+  {
+    "clave": "2026-12-10-tarea-gastos-temporada-2",
+    "tipo": "tarea",
+    "titulo": "Proyección de gastos con aguinaldo y subas de temporada",
+    "detalle": "Pedido de Diego (10/12/2026): la proyección de gastos no contemplaba el aguinaldo de junio/diciembre ni sus cargas. Hecho (back #350, front #616): lo normal de cada rubro = promedio de los 3 meses anteriores (cruza de año: enero mira oct–dic; sin aguinaldo; un mes a medio cargar no cuenta) × suba de temporada del mismo mes si se repitió los 2 años anteriores (> 1,10); piso en junio y diciembre si hay sueldos cargados: medio sueldo habitual por empleado + sus cargas con la proporción del propio negocio. Un solo cálculo en el servidor (/m/gastos-estacional), lo usan el Panel y el celular.",
+    "modulo": "resultados",
+    "prioridad": "alta",
+    "estado": "hecha",
+    "business_id": 147
+  }
+]

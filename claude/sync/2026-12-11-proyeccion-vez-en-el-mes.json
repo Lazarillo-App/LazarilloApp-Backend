@@ -1,0 +1,20 @@
+[
+  {
+    "clave": "2026-12-11-manual-proyeccion-vez-en-el-mes",
+    "tipo": "manual_seccion",
+    "capitulo": "panel-de-gestion",
+    "seccion": "las-tarjetas",
+    "buscar": "según lo que vendiste hasta hoy.",
+    "reemplazar": "según lo que vendiste hasta hoy y lo que vendiste esos mismos días en los 2 años anteriores: compara el 3er domingo con el 3er domingo, así el día del padre o las vacaciones de invierno caen en su lugar aunque cambien de fecha."
+  },
+  {
+    "clave": "2026-12-11-tarea-proyeccion-vez-en-el-mes",
+    "tipo": "tarea",
+    "titulo": "Proyección de ventas día por día, «la misma vez en el mes»",
+    "detalle": "Pedido de Diego (11/12/2026): que la proyección de ventas use el mismo momento del año anterior, alineado por día de semana y vez en el mes (día del padre = 3er domingo de junio; vacaciones de invierno arrancan un lunes). Hecho: la estacionalidad pasa de tramos a día por día (semana alrededor de la misma vez en el mes, 2 años). Backtest 2024–nov 2026: Bar 6,2→5,9 %, FC 7,1→6,7 %, Comercio 5,8→5,2 %. Lo de una sola vez (Mundial jul 2026) no lo resuelve: va como evento en el calendario.",
+    "modulo": "resultados",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
+  }
+]

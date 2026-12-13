@@ -7,6 +7,7 @@ const ctrl    = require('../controllers/articlePriceConfigController');
 const { authRequired }           = require('../middleware/authMiddleware');
 const { requireBusinessAccessParam } = require('../middleware/requireBusinessAccess');
 const blockStaffWrite = require('../middleware/blockStaffWrite');
+const { avisarAbm } = require('../services/notificationService');
 
 router.use(authRequired);
 router.param('businessId', requireBusinessAccessParam);
@@ -44,5 +45,30 @@ router.get('/:businessId/promos-reglas', require('../controllers/promoReglasCont
 router.get('/:businessId/hoy', async (req, res, next) => {
   try { res.json(await require('../services/hoyEnTuNegocio').avisosDe(Number(req.params.businessId))); } catch (e) { next(e); }
 });
+
+// POST / DELETE /api/businesses/:businessId/hoy/recetas/:articleId/ok
+// «No le falta nada» en una receta para revisar (Diego 10/12/2026): su costo % queda como el correcto.
+const hoyOk = (borrar) => async (req, res, next) => {
+  try {
+    const hoy = require('../services/hoyEnTuNegocio');
+    const businessId = Number(req.params.businessId);
+    const articleId = Number(req.params.articleId);
+    if (!Number.isFinite(articleId)) return res.status(400).json({ error: 'articulo_invalido' });
+    const r = borrar
+      ? await hoy.desconfirmarReceta({ businessId, articleId })
+      : await hoy.confirmarReceta({ businessId, articleId, userId: req.user?.id ?? null });
+    if (!r) return res.status(404).json({ error: 'receta_no_encontrada' });
+    const pct = r.fc != null ? `${(r.fc * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %` : null;
+    avisarAbm(req, {
+      businessId, type: 'receta_revisada',
+      title: borrar ? `Receta para revisar otra vez: ${r.nombre}` : `Receta revisada: ${r.nombre}`,
+      message: borrar ? 'Vuelve a aparecer en las noticias' : `No le falta nada · su costo correcto es el ${pct} del precio`,
+      metadata: { scope: 'articulo', ids: [articleId] },
+    });
+    res.json({ ok: true, fc: r.fc ?? null });
+  } catch (e) { next(e); }
+};
+router.post('/:businessId/hoy/recetas/:articleId/ok', blockStaffWrite, hoyOk(false));
+router.delete('/:businessId/hoy/recetas/:articleId/ok', blockStaffWrite, hoyOk(true));
 
 module.exports = router;

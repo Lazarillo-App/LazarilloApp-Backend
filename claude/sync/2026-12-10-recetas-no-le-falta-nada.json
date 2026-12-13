@@ -1,0 +1,20 @@
+[
+  {
+    "clave": "2026-12-10-manual-recetas-no-le-falta-nada",
+    "tipo": "manual_seccion",
+    "capitulo": "hoy-en-tu-negocio",
+    "seccion": "sin-datos",
+    "buscar": "La foto de un plato se ve si su receta tiene una subida.",
+    "reemplazar": "La foto de un plato se ve si su receta tiene una subida.\n\n**Recetas**: las que cuestan mucho menos (en % del precio) que las demás de su subrubro, o a las que les falta un ingrediente que llevan casi todas: puede faltarles algo. Si la revisaste y está bien, tocá **No le falta nada**: ese costo queda como el correcto y la noticia no vuelve, salvo que la receta baje más de un 10 % de ahí. Queda anotado en la campanita."
+  },
+  {
+    "clave": "2026-12-10-tarea-recetas-no-le-falta-nada",
+    "tipo": "tarea",
+    "titulo": "Noticias › Recetas para revisar: botón «No le falta nada»",
+    "detalle": "Pedido de Diego (10/12/2026): «falta un botón de no le falta nada y que recuerde que ese es su margen correcto». Hecho: botón en la tarjeta (compu) y en la fila (celular); guarda el costo % en hoy_recetas_ok (migración 194) y la noticia no vuelve mientras la receta no baje más de un 10 %. Aviso en la campanita. Deshacer: DELETE /businesses/:id/hoy/recetas/:articleId/ok (sin botón todavía).",
+    "modulo": "recetas",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
+  }
+]

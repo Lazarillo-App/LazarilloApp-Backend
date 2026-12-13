@@ -1,0 +1,20 @@
+[
+  {
+    "clave": "2026-12-10-manual-noticias-a-revisar",
+    "tipo": "manual_seccion",
+    "capitulo": "hoy-en-tu-negocio",
+    "seccion": "sin-datos",
+    "buscar": "Queda anotado en la campanita.",
+    "reemplazar": "Queda anotado en la campanita. **Abrir la receta** la abre ahí mismo, sin salir del Inicio.\n\n**Artículos a revisar**: los de la vista **A revisar** de Artículos van juntos en un solo aviso, con cuántos son y por qué (cuestan más de lo que se cobra, tienen un costo % muy alto o venden y no tienen costo). **Ver la lista** abre Artículos directo en A revisar."
+  },
+  {
+    "clave": "2026-12-10-tarea-noticias-a-revisar",
+    "tipo": "tarea",
+    "titulo": "Noticias: «A revisar» como un solo aviso y la receta abierta en el Inicio",
+    "detalle": "Pedido de Diego (10/12/2026): «el modal de abrir receta tiene que quedar abierto en el inicio» y «los de la agrupación a revisar no aparecen en las noticias; no quiero que aparezcan individualmente sino como un lote». Hecho: Abrir la receta abre RecetaModal en el Inicio (carga diferida); aviso único «N artículos a revisar» con el desglose por motivo y las ventas sin costo; Ver la lista abre Artículos en A revisar (sessionStorage pendingAgrupacionVista).",
+    "modulo": "recetas",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
+  }
+]
