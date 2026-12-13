@@ -78,3 +78,43 @@ test('debeDescartarMatchInsumo sigue bloqueando cruces de código con gastos adm
     true
   );
 });
+
+test('evaluarNovedadesPorCarril no repite compras ni stock sin fin si ya corrieron en memoria sin dejar filas', () => {
+  const yaCorrioVacio = evaluarNovedadesPorCarril({
+    cargaVentas: '2026-12-11T10:55:00Z',
+    cargaCompras: '2026-12-11T10:55:00Z',
+    cargaStock: '2026-12-11T10:55:00Z',
+    pasadaVentas: '2026-12-11T11:20:00Z',
+    pasadaCompras: null,
+    pasadaStock: null,
+    corridaComprasMem: '2026-12-11T11:20:30Z',
+    corridaStockMem: '2026-12-11T11:20:40Z',
+    tieneStock: false,
+  });
+  assert.deepEqual(yaCorrioVacio, { hay: false, ventas: false, compras: false, stock: false });
+
+  // Si luego entra una carga más nueva del kit, vuelve a quedar pendiente
+  const nuevaCarga = evaluarNovedadesPorCarril({
+    cargaVentas: '2026-12-11T10:55:00Z',
+    cargaCompras: '2026-12-12T10:55:00Z',
+    cargaStock: '2026-12-11T10:55:00Z',
+    pasadaVentas: '2026-12-11T11:20:00Z',
+    pasadaCompras: null,
+    pasadaStock: null,
+    corridaComprasMem: '2026-12-11T11:20:30Z',
+    corridaStockMem: '2026-12-11T11:20:40Z',
+    tieneStock: false,
+  });
+  assert.deepEqual(nuevaCarga, { hay: true, ventas: false, compras: true, stock: false });
+});
+
+test('debeDescartarMatchInsumo (prueba Barbacoa sin m0): conserva suba de 5x y descarta suba de 12x', () => {
+  assert.equal(
+    debeDescartarMatchInsumo({ precioUnitario: 22500, mediana: 4500, precioM0: null }),
+    false
+  );
+  assert.equal(
+    debeDescartarMatchInsumo({ precioUnitario: 54000, mediana: 4500, precioM0: null }),
+    true
+  );
+});

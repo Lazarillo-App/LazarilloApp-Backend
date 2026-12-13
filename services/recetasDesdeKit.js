@@ -22,6 +22,10 @@ const { syncSalidasStockDeNegocio } = require('./maxiPipelineStockSync');
 
 const CANDADO_RECETAS = 7_310_000; // + businessId
 const enCurso = new Set();
+// Memoria de última corrida OK por negocio (compras y stock): si un negocio sube el informe pero no
+// trajo compras/salidas nuevas (MAX(synced_at) vacío o viejo), evita repetir la corrida en cada hora.
+const ultimaCorridaCompras = new Map();
+const ultimaCorridaStock = new Map();
 
 // Para el log: sin listas largas.
 function resumir(r) {
@@ -49,12 +53,18 @@ async function correrRecetas(businessId, origen = 'pulso', { solo = null } = {})
       try { ventas = await syncVentasDeNegocio(businessId); } catch (e) { errores.push(`ventas: ${e?.message || e}`); }
     }
     if (correrCompras) {
-      try { compras = await syncComprasDeNegocio(businessId); } catch (e) { errores.push(`compras: ${e?.message || e}`); }
+      try {
+        compras = await syncComprasDeNegocio(businessId);
+        ultimaCorridaCompras.set(Number(businessId), new Date());
+      } catch (e) { errores.push(`compras: ${e?.message || e}`); }
     }
     // Salidas de stock sin venta (informe 27, pendiente #109): no frena ventas ni compras si falla.
     let stock = null;
     if (correrStock) {
-      try { stock = await syncSalidasStockDeNegocio(businessId); } catch (e) { errores.push(`stock: ${e?.message || e}`); }
+      try {
+        stock = await syncSalidasStockDeNegocio(businessId);
+        ultimaCorridaStock.set(Number(businessId), new Date());
+      } catch (e) { errores.push(`stock: ${e?.message || e}`); }
     }
     if (errores.length) console.error(`[recetas-kit] ${origen} ${businessId}: ${errores.join(' · ')}`);
     console.log(`[recetas-kit] ${origen} ${businessId} ${Date.now() - t0}ms`,
@@ -99,17 +109,34 @@ function destinosPorNegocio() {
 // Lógica pura: compara cada carril por separado (ventas i12, compras i25/i80, stock i27).
 // Antes usaba GREATEST(ventas, compras, stock): si ventas se actualizaba sola (o pasaba bien cuando
 // compras fallaba), el reloj creía que compras ya estaba al día y nunca la volvía a sincronizar.
-function evaluarNovedadesPorCarril({ cargaVentas, cargaCompras, cargaStock, pasadaVentas, pasadaCompras, pasadaStock, tieneStock = true }) {
+// También acepta corridaComprasMem / corridaStockMem (Map en memoria) para no repetir en cada vuelta
+// cuando el informe subió pero no dejó filas nuevas en purchases / stock_salidas.
+function evaluarNovedadesPorCarril({
+  cargaVentas, cargaCompras, cargaStock,
+  pasadaVentas, pasadaCompras, pasadaStock,
+  corridaComprasMem = null, corridaStockMem = null,
+  tieneStock = true,
+}) {
   const toDate = (v) => (v ? new Date(v) : null);
+  const maxDate = (a, b) => {
+    const da = toDate(a); const db = toDate(b);
+    const va = da && !Number.isNaN(da.getTime()) ? da : null;
+    const vb = db && !Number.isNaN(db.getTime()) ? db : null;
+    if (!va) return vb;
+    if (!vb) return va;
+    return vb > va ? vb : va;
+  };
   const pendiente = (carga, pasada) => {
     const c = toDate(carga);
     if (!c || Number.isNaN(c.getTime())) return false;
     const p = toDate(pasada);
     return !p || Number.isNaN(p.getTime()) || c > p;
   };
+  const efCompras = maxDate(pasadaCompras, corridaComprasMem);
+  const efStock = maxDate(pasadaStock, corridaStockMem);
   const ventas = pendiente(cargaVentas, pasadaVentas);
-  const compras = pendiente(cargaCompras, pasadaCompras);
-  const stock = (!tieneStock && !!toDate(cargaStock)) || pendiente(cargaStock, pasadaStock);
+  const compras = pendiente(cargaCompras, efCompras);
+  const stock = (!tieneStock && !efStock && !!toDate(cargaStock)) || pendiente(cargaStock, efStock);
   return { hay: ventas || compras || stock, ventas, compras, stock };
 }
 
@@ -153,6 +180,7 @@ async function novedadesPorCarril(businessId, porEsquema) {
     ),
   ]);
   const p = pasRes.rows[0] || {};
+  const bid = Number(businessId);
   return evaluarNovedadesPorCarril({
     cargaVentas,
     cargaCompras,
@@ -160,6 +188,8 @@ async function novedadesPorCarril(businessId, porEsquema) {
     pasadaVentas: p.p_ventas,
     pasadaCompras: p.p_compras,
     pasadaStock: p.p_stock,
+    corridaComprasMem: ultimaCorridaCompras.get(bid) || null,
+    corridaStockMem: ultimaCorridaStock.get(bid) || null,
     tieneStock: !!stRes.rows[0]?.hay,
   });
 }
