@@ -408,6 +408,8 @@ async function ficha(req) {
 // «Si otro negocio lo paga más barato, que me lo diga… de todos.» Por ahora todos los negocios que
 // cargan compras en Lazarillo (los términos que lo habilitan se dan por aceptados: hoy son todos de
 // Diego); más adelante, solo los de la zona y solo los que aceptaron los términos.
+// Revisión 13/12/2026: el nombre del negocio de OTRA organización no se muestra («Otro cliente de
+// Lazarillo») hasta que Mairene y Diego definan los términos; el precio, la fecha y el proveedor sí.
 // Los insumos de otra organización son otros (otro nombre, otro código): se emparejan por nombre
 // (búsqueda de la lista de precios) y solo si la unidad base es la misma (huevo por unidad contra
 // huevo por unidad). Se compara la última compra de los últimos 120 días, por unidad base.
@@ -478,7 +480,7 @@ const PRECIO_CREIBLE = (otro, mio) => otro >= mio * 0.5 && otro <= mio * 3;
 async function candidatosOtrosClientes(ctx) {
   const { rows } = await pool.query(
     `SELECT DISTINCT ON (pi.insumo_id) i.id, i.nombre, i.unidad_med, b2.organization_id,
-            pi.fecha, b2.name AS negocio, pi.precio_total / pi.cantidad AS neto, ${IMP_IVA} / pi.cantidad AS con_iva
+            pi.fecha, 'Otro cliente de Lazarillo'::text AS negocio, pi.precio_total / pi.cantidad AS neto, ${IMP_IVA} / pi.cantidad AS con_iva
        FROM purchase_items pi
        JOIN insumos i ON i.id = pi.insumo_id
        JOIN app_businesses b ON b.id = i.business_id
@@ -545,7 +547,7 @@ async function otrosClientes(ctx, insumo) {
           AND (unaccent(lower(i.nombre)) LIKE ANY($2::text[]) OR i.id = ANY($3::int[]))
      )
      SELECT DISTINCT ON (pi.insumo_id) cand.id, cand.nombre, cand.unidad_med, cand.organization_id,
-            pi.fecha, pi.business_id, b.name AS negocio, p.proveedor_id,
+            pi.fecha, pi.business_id, 'Otro cliente de Lazarillo'::text AS negocio, p.proveedor_id,
             pi.precio_total / pi.cantidad AS neto, ${IMP_IVA} / pi.cantidad AS con_iva
        FROM cand
        JOIN purchase_items pi ON pi.insumo_id = cand.id AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0

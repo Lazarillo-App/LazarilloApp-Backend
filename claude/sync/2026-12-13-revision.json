@@ -1,0 +1,14 @@
+[
+  { "clave": "2026-12-13-rev-01", "tipo": "cambio", "id": 189, "estado": "hecha",
+    "nota": "Revisión 13/12: back 4c5ff13 suma produccion, mantenimiento y las 4 funciones de RRHH a IDS_FUNCIONES y AREA_DE." },
+  { "clave": "2026-12-13-rev-02", "tipo": "cambio", "id": 126, "estado": "hecha",
+    "nota": "Revisión 13/12: front 8ba8a89 guía de Anthony + capítulo del Manual de Movimientos bancarios." },
+  { "clave": "2026-12-13-rev-03", "tipo": "cambio", "id": 186, "estado": "hecha",
+    "nota": "Revisión 13/12: front 8ba8a89 textos de food cost «por compras» (el real llega con el inventario)." },
+  { "clave": "2026-12-13-rev-04", "tipo": "cambio", "id": 10,
+    "nota": "Revisión 13/12: back 118a7ce (aviso aumento_borrado con incluirActor) y front 1fa92c6 (Deshacer aumento en Resultados). Falta confirmar en pantalla que el aviso tiene Deshacer." },
+  { "clave": "2026-12-13-rev-05", "tipo": "cambio", "id": 51,
+    "nota": "Revisión 13/12: ya avisan los ABM de Mantenimiento (equipos y planes, 3e9c230) y Producción (turnos, estimados, tareas, copiar semana, 99dc678), y aumento_borrado/abm (118a7ce). Quedan otras áreas." },
+  { "clave": "2026-12-13-rev-06", "tipo": "cambio", "id": 201,
+    "nota": "Revisión 13/12: el nombre del negocio de otra organización salía visible (no era anónimo como pide la tarea). Back d921edf: ahora dice «Otro cliente de Lazarillo»; precio, fecha y proveedor siguen. Los términos quedan en #202." }
+]
