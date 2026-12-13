@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const gemini = require('./geminiProvider');
 const ia = require('./iaCuotasService');
+const iaImagen = require('./iaImagenService');
 
 test('geminiProvider.extractJSON extrae JSON limpio, con markdown o rodeado de texto', () => {
   assert.deepEqual(gemini.extractJSON('{"ok":true,"n":3}'), { ok: true, n: 3 });
@@ -191,4 +192,90 @@ test('iaCuotasService.sanearLimites acota valores extremos y aplica presets', ()
   assert.equal(custom.tope_tokens_dia, 5000);
   assert.equal(custom.tope_imagenes_dia, 0);
   assert.equal(custom.tope_web_dia, 12);
+});
+
+test('iaImagenService.esUrlPermitida acepta solo HTTPS de Cloudinary (anti-SSRF)', () => {
+  assert.equal(iaImagen.esUrlPermitida('https://res.cloudinary.com/demo/image/upload/sample.jpg'), true);
+  assert.equal(iaImagen.esUrlPermitida('http://res.cloudinary.com/demo/image/upload/sample.jpg'), false);
+  assert.equal(iaImagen.esUrlPermitida('https://localhost/secret'), false);
+  assert.equal(iaImagen.esUrlPermitida('https://evil.com/res.cloudinary.com/a.jpg'), false);
+});
+
+test('iaImagenService.construirPromptFoto incluye estilo, producto y regla de fidelidad', () => {
+  const p = iaImagen.construirPromptFoto({ estilo: 'fondo_claro', nombreProducto: 'Empanada de carne', nota: 'sacar servilleta' });
+  assert.match(p, /Empanada de carne/);
+  assert.match(p, /delivery/i);
+  assert.match(p, /NO agregues ingredientes/);
+  assert.match(p, /sacar servilleta/);
+});
+
+test('iaImagenService.mejorarFotoReceta respeta modo preview (puede_guardar=false) y modo propia (puede_guardar=true)', async () => {
+  let registrado = null;
+  const mockGemini = {
+    editarImagen: async () => ({
+      ok: true,
+      modelo: 'gemini-2.5-flash-image',
+      imageBase64: Buffer.from('fake-png').toString('base64'),
+      mimeType: 'image/png',
+      usage: { tokensIn: 1200, tokensOut: 400 },
+      costoEstimadoUsd: 0.036,
+    }),
+  };
+
+  // Modo preview (sin clave propia): genera vista previa pero bloquea guardar
+  const rPreview = await iaImagen.mejorarFotoReceta({
+    businessId: 210,
+    userId: 5,
+    articuloId: 99,
+    nombreProducto: 'Burger clásica',
+    imageDataUrl: `data:image/jpeg;base64,${Buffer.from('orig').toString('base64')}`,
+  }, {
+    gemini: mockGemini,
+    iaCuotas: {
+      verificarDisponibilidad: async () => ({
+        permitido: true,
+        modo: 'preview',
+        organizationId: 20,
+        businessId: 210,
+        branchId: null,
+        apiKey: 'PREVIEW_KEY',
+        modeloImagen: 'gemini-2.5-flash-image',
+        restantesFuncion: 2,
+      }),
+      registrarUso: async (u) => { registrado = u; },
+    },
+  });
+  assert.equal(rPreview.ok, true);
+  assert.equal(rPreview.es_preview, true);
+  assert.equal(rPreview.puede_guardar, false);
+  assert.equal(rPreview.preview_restantes, 1);
+  assert.match(rPreview.imageDataUrl, /^data:image\/png;base64,/);
+  assert.equal(registrado.esPreview, true);
+  assert.equal(registrado.funcion, 'mejorar_imagen');
+
+  // Modo propia (con API key del cliente): habilita guardar
+  const rPropia = await iaImagen.mejorarFotoReceta({
+    businessId: 210,
+    userId: 5,
+    imageDataUrl: `data:image/jpeg;base64,${Buffer.from('orig').toString('base64')}`,
+  }, {
+    gemini: mockGemini,
+    iaCuotas: {
+      verificarDisponibilidad: async () => ({
+        permitido: true,
+        modo: 'propia',
+        organizationId: 20,
+        businessId: 210,
+        branchId: null,
+        apiKey: 'CLIENT_KEY',
+        modeloImagen: 'gemini-2.5-flash-image',
+        restantesFuncion: 3,
+      }),
+      registrarUso: async (u) => { registrado = u; },
+    },
+  });
+  assert.equal(rPropia.ok, true);
+  assert.equal(rPropia.es_preview, false);
+  assert.equal(rPropia.puede_guardar, true);
+  assert.equal(rPropia.restantes_hoy, 2);
 });

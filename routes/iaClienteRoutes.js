@@ -11,9 +11,11 @@
 const express = require('express');
 const router = express.Router({ mergeParams: true });
 const { requireBusinessRole } = require('../middleware/authMiddleware');
+const { requireEdicionSeccion } = require('../services/auth/permisos');
 const negocioDeLaUrl = require('../middleware/negocioDeLaUrl');
 const { avisarAbm } = require('../services/notificationService');
 const ia = require('../services/ia/iaCuotasService');
+const iaImagen = require('../services/ia/iaImagenService');
 
 router.use((req, res, next) => {
   req.params.id = req.params.businessId;
@@ -33,10 +35,24 @@ const STATUS = {
   negocio_no_encontrado: 404,
   sucursal_no_encontrada: 404,
   ia_sin_clave: 400,
+  ia_sin_imagen: 400,
+  ia_imagen_invalida: 400,
+  ia_imagen_muy_grande: 413,
+  ia_url_no_permitida: 400,
+  ia_imagen_no_descargada: 422,
+  ia_sin_imagen_salida: 502,
   ia_clave_invalida: 422,
   ia_clave_corrupta: 422,
   ia_cuota_google_agotada: 429,
   ia_modelo_no_disponible: 422,
+  ia_pausada: 403,
+  ia_sucursal_pausada: 403,
+  sin_clave_cliente: 402,
+  preview_agotado: 402,
+  tope_diario_funcion: 429,
+  tope_diario_tokens: 429,
+  tope_diario_sucursal_funcion: 429,
+  tope_diario_sucursal_tokens: 429,
   ia_timeout: 504,
   ia_error_red: 502,
   ia_error_proveedor: 502,
@@ -58,6 +74,27 @@ const manejar = (fn) => async (req, res) => {
 router.get('/estado', manejar((req) => ia.obtenerEstado(bid(req), {
   branchId: req.query?.branch_id ?? null,
   incluirAdmin: false,
+})));
+
+router.get('/estilos-foto', (_req, res) => {
+  res.json({ ok: true, estilos: Object.values(iaImagen.ESTILOS_FOTO) });
+});
+
+// Etapa 2: mejorar foto de artículo de venta en Modal de Receta (devuelve vista previa Antes/Después).
+// Permite dueño, admin o roles con edición de recetas; no guarda ni modifica la receta sola.
+router.post('/mejorar-foto', requireEdicionSeccion('recetas'), manejar((req) => iaImagen.mejorarFotoReceta({
+  businessId: bid(req),
+  branchId: req.body?.branch_id ?? null,
+  userId: req.user?.id,
+  articuloId: req.body?.articulo_id ?? null,
+  nombreProducto: req.body?.nombre_producto || '',
+  estilo: req.body?.estilo || 'carta',
+  nota: req.body?.nota || '',
+  aspectRatio: req.body?.aspect_ratio || '1:1',
+  imageDataUrl: req.body?.imageDataUrl || null,
+  imageBase64: req.body?.imageBase64 || null,
+  mimeType: req.body?.mimeType || null,
+  imageUrl: req.body?.imageUrl || null,
 })));
 
 // De acá para abajo: solo Dueño o Administración.
