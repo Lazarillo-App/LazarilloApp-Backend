@@ -2,6 +2,7 @@
 const pool = require('../config/db');
 
 const ALLOWED_TYPES = new Set([
+  'negocio_pausado',
   'sync_insumos',
   'sync_articles',
   'sync_sales',
