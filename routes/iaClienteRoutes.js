@@ -17,6 +17,7 @@ const { avisarAbm } = require('../services/notificationService');
 const ia = require('../services/ia/iaCuotasService');
 const iaImagen = require('../services/ia/iaImagenService');
 const iaFactura = require('../services/ia/iaFacturaService');
+const iaWebPrecios = require('../services/ia/iaWebPreciosService');
 
 router.use((req, res, next) => {
   req.params.id = req.params.businessId;
@@ -35,6 +36,8 @@ const bid = (req) => Number(req.businessId);
 const STATUS = {
   negocio_no_encontrado: 404,
   sucursal_no_encontrada: 404,
+  insumo_no_encontrado: 404,
+  insumo_invalido: 400,
   ia_sin_clave: 400,
   ia_sin_imagen: 400,
   ia_imagen_invalida: 400,
@@ -114,6 +117,19 @@ router.post('/leer-factura', manejar((req) => iaFactura.leerFactura({
   fileBase64: req.body?.fileBase64 || null,
   mimeType: req.body?.mimeType || null,
   nota: req.body?.nota || '',
+})));
+
+// Etapa 4: búsqueda web de precios y proveedores en Compras usando Google Gemini BYOK + Google Search Grounding.
+// Solo lectura (no guarda proveedores ni modifica costos).
+router.post('/buscar-precios-web', manejar((req) => iaWebPrecios.buscarPreciosWeb({
+  businessId: bid(req),
+  branchId: req.body?.branch_id ?? null,
+  userId: req.user?.id,
+  insumoId: req.body?.insumo_id ?? req.body?.insumoId,
+  zona: req.body?.zona || '',
+  presentacion: req.body?.presentacion || '',
+  marca: req.body?.marca || '',
+  otraVez: Boolean(req.body?.otraVez),
 })));
 
 router.get('/config', manejar((req) => ia.obtenerEstado(bid(req), {

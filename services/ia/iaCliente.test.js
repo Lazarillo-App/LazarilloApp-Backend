@@ -7,6 +7,7 @@ const gemini = require('./geminiProvider');
 const ia = require('./iaCuotasService');
 const iaImagen = require('./iaImagenService');
 const iaFactura = require('./iaFacturaService');
+const iaWebPrecios = require('./iaWebPreciosService');
 
 test('geminiProvider.extractJSON extrae JSON limpio, con markdown o rodeado de texto', () => {
   assert.deepEqual(gemini.extractJSON('{"ok":true,"n":3}'), { ok: true, n: 3 });
@@ -400,4 +401,134 @@ test('iaFacturaService.leerFactura respeta modo preview vs propia y registra uso
   assert.equal(rPropia.ok, true);
   assert.equal(rPropia.puede_aplicar, true);
   assert.equal(rPropia.restantes_hoy, 14);
+});
+
+test('iaWebPreciosService.calcularComparativaWeb calcula neto, envase, % diferencia y resumen determinístico', () => {
+  const r = iaWebPrecios.calcularComparativaWeb({
+    factorEnvase: 30, // ej. maple x30 huevos
+    nuestroNetoUnit: 200, // $200/u neto -> $6000/maple neto
+    nuestroConIvaUnit: 242, // 21% IVA
+    proveedoresRaw: [
+      {
+        nombre: 'Distribuidora Sur',
+        zona: 'CABA',
+        tipo: 'distribuidora',
+        precio: 6050, // con IVA 21% -> $5000 neto por maple (-16.67%)
+        presentacion: 'maple x30',
+        contenido: 30,
+        iva: true,
+        telefono: '1155554444',
+        web: 'https://distsur.com.ar',
+        fuente: 'https://distsur.com.ar/huevos',
+      },
+      {
+        nombre: 'Mayorista Centro',
+        zona: 'GBA',
+        tipo: 'mayorista',
+        precio: 7000, // sin IVA (+ IVA) -> $7000 neto (+16.67%)
+        presentacion: 'maple x30',
+        contenido: 30,
+        iva: false,
+        web: 'https://mayoristacentro.com.ar',
+      },
+      {
+        nombre: 'Sin Fuente Ni Contacto',
+        precio: 1000,
+        contenido: 30,
+      },
+    ],
+    fuentesGrounding: [{ titulo: 'Dist Sur', url: 'https://distsur.com.ar/huevos' }],
+  });
+
+  assert.equal(r.proveedores.length, 2);
+  // Ordenado por neto más barato primero
+  assert.equal(r.proveedores[0].nombre, 'Distribuidora Sur');
+  assert.equal(r.proveedores[0].netoPorEnvase, 5000);
+  assert.equal(r.proveedores[0].ahorroPorEnvase, 1000);
+  assert.ok(r.proveedores[0].diferencia < -0.16 && r.proveedores[0].diferencia > -0.17);
+  assert.equal(r.proveedores[1].netoPorEnvase, 7000);
+  assert.equal(r.resumen.minimo_neto_envase, 5000);
+  assert.equal(r.resumen.promedio_neto_envase, 6000);
+  assert.equal(r.resumen.maximo_neto_envase, 7000);
+  assert.equal(r.resumen.mejor_ahorro_envase, 1000);
+  assert.equal(r.fuentes_web.length, 1);
+});
+
+test('iaWebPreciosService.buscarPreciosWeb usa caché 24h sin gastar cuota y soporta vista previa', async () => {
+  iaWebPrecios.limpiarCache();
+  let llamadasGemini = 0;
+  let usosRegistrados = 0;
+
+  const mockGemini = {
+    generarTexto: async () => {
+      llamadasGemini += 1;
+      return {
+        ok: true,
+        modelo: 'gemini-2.5-flash',
+        json: {
+          proveedores: [{
+            nombre: 'Avícola Norte',
+            zona: 'Vicente López',
+            tipo: 'productor',
+            precio: 5445,
+            presentacion: 'maple x30',
+            contenido: 30,
+            iva: true,
+            telefono: '1144443333',
+            web: 'https://avicolanorte.com.ar',
+            fuente: 'https://avicolanorte.com.ar/lista',
+          }],
+        },
+        fuentes: [{ titulo: 'Avícola Norte', url: 'https://avicolanorte.com.ar/lista' }],
+        usage: { tokensIn: 1100, tokensOut: 320, totalTokens: 1420 },
+        costoEstimadoUsd: 0.016,
+      };
+    },
+  };
+  const mockCtx = async () => ({
+    ok: true,
+    organizationId: 20,
+    insumo: { id: 50, nombre: 'Huevos blancos', unidad_med: 'u', codigo_maxi: 100 },
+    lugarDefault: 'Vicente López, Buenos Aires',
+    env: { nombre: 'Maple', factor: 30 },
+    ultimaCompra: { fecha: '2026-12-01', neto: 200, con_iva: 242 },
+  });
+  const mockCuotasPropia = {
+    verificarDisponibilidad: async () => ({
+      permitido: true, modo: 'propia', organizationId: 20, businessId: 210, branchId: null,
+      apiKey: 'CLIENT_KEY', modeloTexto: 'gemini-2.5-flash', restantesFuncion: 15,
+    }),
+    registrarUso: async () => { usosRegistrados += 1; },
+  };
+
+  // Primera búsqueda: llama a Gemini y guarda en caché
+  const r1 = await iaWebPrecios.buscarPreciosWeb(
+    { businessId: 210, userId: 5, insumoId: 50 },
+    { gemini: mockGemini, iaCuotas: mockCuotasPropia, cargarContextoInsumo: mockCtx }
+  );
+  assert.equal(r1.ok, true);
+  assert.equal(r1.guardado, false);
+  assert.equal(r1.resumen.minimo_neto_envase, 4500);
+  assert.equal(r1.restantes_hoy, 14);
+  assert.equal(llamadasGemini, 1);
+  assert.equal(usosRegistrados, 1);
+
+  // Segunda búsqueda idéntica: responde desde caché sin llamar a Gemini ni gastar cuota
+  const r2 = await iaWebPrecios.buscarPreciosWeb(
+    { businessId: 210, userId: 5, insumoId: 50 },
+    { gemini: mockGemini, iaCuotas: mockCuotasPropia, cargarContextoInsumo: mockCtx }
+  );
+  assert.equal(r2.ok, true);
+  assert.equal(r2.guardado, true);
+  assert.equal(llamadasGemini, 1);
+  assert.equal(usosRegistrados, 1);
+
+  // Con otraVez=true: vuelve a consultar
+  const r3 = await iaWebPrecios.buscarPreciosWeb(
+    { businessId: 210, userId: 5, insumoId: 50, otraVez: true },
+    { gemini: mockGemini, iaCuotas: mockCuotasPropia, cargarContextoInsumo: mockCtx }
+  );
+  assert.equal(r3.ok, true);
+  assert.equal(r3.guardado, false);
+  assert.equal(llamadasGemini, 2);
 });
