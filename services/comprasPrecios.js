@@ -391,7 +391,10 @@ async function ficha(req) {
       negocios,
       // Otros clientes de Lazarillo, por el mismo envase que este negocio (o la unidad si no tiene).
       otrosClientes: (await otrosClientes(ctx, ins[0]).catch((e) => { console.error('[comprasPrecios] otros', e.message); return []; }))
-        .map((o) => ({ ...o, precioNeto: o.unitNeto * f, precioIva: o.unitIva * f }))
+        .map((o) => ({
+          ...o, precioNeto: o.unitNeto * f, precioIva: o.unitIva * f,
+          compras: (o.compras || []).map((c) => ({ fecha: c.fecha, cantidad: c.cantidad / f, precioNeto: c.unitNeto * f, precioIva: c.unitIva * f, proveedor: c.proveedor })),
+        }))
         // Sin precios increíbles (menos de la mitad o más del triple): casi siempre es otra presentación.
         .filter((o) => {
           const mio = negocios.find((x) => x.actual)?.ultima?.precioNeto;
@@ -581,10 +584,27 @@ async function otrosClientes(ctx, insumo) {
         'SELECT nombre FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = $2 LIMIT 1', [org, String(r.proveedor_id)]);
       proveedor = pv[0]?.nombre || null;
     }
+    // Sus últimas compras (Diego 14/12/2026: «¿cómo sé si el precio fue de una compra mal cargada o una
+    // eventual?»): las 8 últimas de 120 días, en la unidad del insumo propio y sin impuestos.
+    const { rows: suyas } = await pool.query(
+      `SELECT pi.fecha, pi.cantidad, pi.precio_total / pi.cantidad AS neto, ${IMP_IVA} / pi.cantidad AS con_iva, p.proveedor_id
+         FROM purchase_items pi
+         JOIN app_businesses b ON b.id = pi.business_id AND b.organization_id = $2
+         LEFT JOIN purchases p ON p.id = pi.purchase_id AND p.business_id = pi.business_id
+        WHERE pi.insumo_id = $1 AND pi.precio > 0 AND pi.cantidad > 0 AND pi.precio_total > 0 AND pi.fecha >= CURRENT_DATE - 120
+        ORDER BY pi.fecha DESC, pi.id DESC LIMIT 8`, [Number(r.id), org]);
+    const codigos = [...new Set(suyas.map((c) => c.proveedor_id).filter((x) => x != null && Number(x) < 9e9).map(String))];
+    const nombres = new Map(codigos.length ? (await pool.query(
+      'SELECT codigo::text AS codigo, nombre FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = ANY($2::text[])',
+      [org, codigos])).rows.map((x) => [x.codigo, x.nombre]) : []);
     // Precio por la unidad base del insumo propio (kg contra kg, aunque el otro cargue en gramos).
     out.push({
       negocio: r.negocio, insumo: r.nombre, insumoId: Number(r.id), orgId: org, elegido: forzado.has(org), fecha: r.fecha, proveedor,
       unitNeto: Number(r.neto) / r.factorU, unitIva: Number(r.con_iva) / r.factorU,
+      compras: suyas.map((c) => ({
+        fecha: c.fecha, cantidad: Number(c.cantidad) * r.factorU, unitNeto: Number(c.neto) / r.factorU, unitIva: Number(c.con_iva) / r.factorU,
+        proveedor: c.proveedor_id != null ? nombres.get(String(c.proveedor_id)) || null : null,
+      })),
     });
   }
   return out;

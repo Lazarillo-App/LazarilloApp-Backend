@@ -1,0 +1,18 @@
+[
+  {
+    "clave": "2026-12-14-manual-compras-ficha-sin-meses",
+    "tipo": "manual_seccion",
+    "capitulo": "compras-cuanto-pago",
+    "seccion": "ficha",
+    "buscar": "un gráfico con el precio de cada mes (lo pagado en el mes dividido lo comprado); y las últimas compras de este negocio.",
+    "reemplazar": "y las últimas compras de cada negocio que lo compra (el tuyo, tus otros negocios y los otros clientes con que se compara), para ver si un precio fue una compra mal cargada o algo puntual."
+  },
+  {
+    "clave": "2026-12-14-manual-compras-ignorar-ficha",
+    "tipo": "manual_seccion",
+    "capitulo": "compras-cuanto-pago",
+    "seccion": "otros-negocios",
+    "buscar": "Así arriba queda lo que más plata te deja, aunque no sea lo que más comprás.",
+    "reemplazar": "Así arriba queda lo que más plata te deja, aunque no sea lo que más comprás. Cada fila dice con qué insumo del otro negocio se compara («Su insumo: …»): si no es el mismo, tocá «Cambiar equivalencia» y elegí el correcto, o «Ninguno». Si un caso no aplica esta vez, tocá «Ignorar este caso»: vuelve solo si cambia algún precio. En la ficha, en verde va lo que pagaste y en rojo lo calculado (neto + el IVA del insumo); las últimas compras de cada negocio y la búsqueda en internet se abren al tocarlas."
+  }
+]
