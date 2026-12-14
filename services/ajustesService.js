@@ -73,7 +73,8 @@ const IDS_FUNCIONES = [
 async function funciones() {
   const { rows: negocios } = await pool.query(
     `SELECT b.id, b.name, b.organization_id, COALESCE(NULLIF(u.display_name, ''), NULLIF(u.name, ''), u.email) AS dueno,
-            COALESCE(u.es_superusuario, false) AS dueno_super, a.valor AS ocultos
+            COALESCE(u.es_superusuario, false) AS dueno_super, a.valor AS ocultos,
+            b.paused_at, b.paused_reason
        FROM app_businesses b
        LEFT JOIN app_users u ON u.id = b.owner_id
        LEFT JOIN ajustes_alcance a ON a.clave = 'modulos_ocultos' AND a.alcance = 'negocio' AND a.scope_id = b.id AND a.activo
