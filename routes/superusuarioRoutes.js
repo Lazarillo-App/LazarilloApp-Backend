@@ -139,6 +139,32 @@ router.put('/funciones', async (req, res, next) => {
     responder(res, out);
   } catch (e) { next(e); }
 });
+// Pausar / reactivar un negocio desde Funciones por negocio (Diego 14/12/2026): las cuentas de prueba
+// o dadas de baja se pausan (no se borra nada) y quedan agrupadas al final de la lista. Mientras está
+// pausado nadie lo usa (authMiddleware responde business_paused); se reactiva con un clic.
+router.post('/negocios/:id/:accion', async (req, res, next) => {
+  try {
+    if (!['pausar', 'reactivar'].includes(req.params.accion)) return res.status(404).json({ ok: false, error: 'accion_invalida' });
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ ok: false, error: 'negocio_invalido' });
+    const pausar = req.params.accion === 'pausar';
+    const motivo = String(req.body?.motivo || '').trim().slice(0, 200) || null;
+    const { rows } = pausar
+      ? await pool.query(
+        `UPDATE app_businesses SET paused_at = now(), paused_reason = $2, paused_by = $3, paused_by_cascade = false
+          WHERE id = $1 AND paused_at IS NULL RETURNING id, name, paused_at, paused_reason`, [id, motivo || 'Dado de baja', req.user.id])
+      : await pool.query(
+        `UPDATE app_businesses SET paused_at = NULL, paused_reason = NULL, paused_by = NULL, paused_by_cascade = false
+          WHERE id = $1 AND paused_at IS NOT NULL RETURNING id, name, paused_at, paused_reason`, [id]);
+    if (!rows[0]) return res.status(409).json({ ok: false, error: pausar ? 'ya_pausado' : 'no_pausado' });
+    const n = rows[0];
+    avisarAlEquipoSinEsperar({ businessId: id, actorUserId: req.user.id, type: 'negocio_pausado',
+      title: pausar ? `Negocio pausado: ${n.name}` : `Negocio reactivado: ${n.name}`,
+      metadata: { kind: 'negocio_pausado', pausado: pausar } });
+    await actividad.registrar(req.user.id, 'negocio', pausar ? 'pausó el negocio' : 'reactivó el negocio', { titulo: n.name });
+    res.json({ ok: true, negocio: n });
+  } catch (e) { next(e); }
+});
 // Buscar a quién aplicarle un ajuste: negocios, organizaciones o usuarios por nombre/mail/id.
 router.get('/buscar-alcance', async (req, res, next) => {
   try {

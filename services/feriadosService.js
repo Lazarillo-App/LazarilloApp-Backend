@@ -6,6 +6,13 @@
 // La usan: Cronogramas (config.feriados), la proyección de ventas y «Sin carga» de sueldos.
 const pool = require('../config/db');
 
+// Feriados separados por país (Diego 14/12/2026): cada país tiene su zona nacional (código ISO) y,
+// si hace falta, sus provincias/estados ('AR-B'). Un negocio hereda el nacional de SU país + su zona.
+const PAISES = [
+  ['AR', 'Argentina'], ['UY', 'Uruguay'], ['CL', 'Chile'], ['PY', 'Paraguay'], ['BO', 'Bolivia'],
+  ['PE', 'Perú'], ['CO', 'Colombia'], ['MX', 'México'], ['ES', 'España'],
+];
+const paisDe = (z) => String(z || 'AR').split('-')[0];
 const ZONAS = [
   ['AR', 'Nacional'], ['AR-B', 'Provincia de Buenos Aires'], ['AR-C', 'Ciudad de Buenos Aires'],
   ['AR-X', 'Córdoba'], ['AR-S', 'Santa Fe'], ['AR-M', 'Mendoza'], ['AR-T', 'Tucumán'],
@@ -14,13 +21,15 @@ const ZONAS = [
   ['AR-J', 'San Juan'], ['AR-D', 'San Luis'], ['AR-F', 'La Rioja'], ['AR-K', 'Catamarca'],
   ['AR-Y', 'Jujuy'], ['AR-P', 'Formosa'], ['AR-L', 'La Pampa'], ['AR-R', 'Río Negro'],
   ['AR-Z', 'Santa Cruz'], ['AR-V', 'Tierra del Fuego'],
+  ...PAISES.filter(([k]) => k !== 'AR'),
 ];
 const TIPOS = ['inamovible', 'trasladable', 'no_laborable', 'extraordinario'];
 const zonaValida = (z) => ZONAS.some(([k]) => k === z);
 
-/** Feriados heredados de una zona (nacional + provincia), entre dos fechas ISO (incluidas). */
+/** Feriados heredados de una zona (nacional de su país + provincia), entre dos fechas ISO (incluidas). */
 async function heredados(zona, desde, hasta, db = pool) {
-  const zonas = zona && zona !== 'AR' ? ['AR', zona] : ['AR'];
+  const pais = paisDe(zona);
+  const zonas = zona && zona !== pais ? [pais, zona] : [pais];
   const { rows } = await db.query(
     `SELECT to_char(fecha,'YYYY-MM-DD') AS fecha, string_agg(DISTINCT nombre, ' · ') AS nombre,
             min(tipo) AS subtipo, string_agg(DISTINCT zona, ',') AS zona
@@ -109,7 +118,12 @@ async function listar({ anio, zona } = {}) {
         AND ($2::text IS NULL OR zona = $2::text)
       ORDER BY fecha, zona`, [anio ? Number(anio) : null, zona || null]
   );
-  return { feriados: rows, zonas: ZONAS.map(([k, n]) => ({ zona: k, nombre: n })), tipos: TIPOS };
+  return {
+    feriados: rows,
+    zonas: ZONAS.map(([k, n]) => ({ zona: k, nombre: k === paisDe(k) ? 'Nacional' : n, pais: paisDe(k) })),
+    paises: PAISES.map(([k, n]) => ({ pais: k, nombre: n })),
+    tipos: TIPOS,
+  };
 }
 function limpiar(b) {
   const fecha = String(b.fecha || '').slice(0, 10);
@@ -147,6 +161,6 @@ async function borrar(id) {
 }
 
 module.exports = {
-  ZONAS, TIPOS, zonaValida, heredados, visperas, zonaDe, feriadosDe, refrescarNacionales, nacionalesDelAnio,
+  ZONAS, PAISES, paisDe, TIPOS, zonaValida, heredados, visperas, zonaDe, feriadosDe, refrescarNacionales, nacionalesDelAnio,
   listar, guardar, borrar,
 };
