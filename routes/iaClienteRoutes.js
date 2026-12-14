@@ -16,6 +16,7 @@ const negocioDeLaUrl = require('../middleware/negocioDeLaUrl');
 const { avisarAbm } = require('../services/notificationService');
 const ia = require('../services/ia/iaCuotasService');
 const iaImagen = require('../services/ia/iaImagenService');
+const iaFactura = require('../services/ia/iaFacturaService');
 
 router.use((req, res, next) => {
   req.params.id = req.params.businessId;
@@ -38,6 +39,9 @@ const STATUS = {
   ia_sin_imagen: 400,
   ia_imagen_invalida: 400,
   ia_imagen_muy_grande: 413,
+  ia_sin_archivo: 400,
+  ia_archivo_invalido: 400,
+  ia_archivo_muy_grande: 413,
   ia_url_no_permitida: 400,
   ia_imagen_no_descargada: 422,
   ia_sin_imagen_salida: 502,
@@ -99,6 +103,18 @@ router.post('/mejorar-foto', requireEdicionSeccion('recetas'), manejar((req) => 
 
 // De acá para abajo: solo Dueño o Administración.
 router.use(requireBusinessRole('admin'));
+
+// Etapa 3: leer foto o PDF de factura/ticket para precargar el formulario de Carga de Factura.
+// Solo lectura (no guarda el gasto sola; el usuario revisa y guarda en ModalCargaFactura).
+router.post('/leer-factura', manejar((req) => iaFactura.leerFactura({
+  businessId: bid(req),
+  branchId: req.body?.branch_id ?? null,
+  userId: req.user?.id,
+  fileDataUrl: req.body?.fileDataUrl || null,
+  fileBase64: req.body?.fileBase64 || null,
+  mimeType: req.body?.mimeType || null,
+  nota: req.body?.nota || '',
+})));
 
 router.get('/config', manejar((req) => ia.obtenerEstado(bid(req), {
   branchId: req.query?.branch_id ?? null,

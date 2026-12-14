@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const gemini = require('./geminiProvider');
 const ia = require('./iaCuotasService');
 const iaImagen = require('./iaImagenService');
+const iaFactura = require('./iaFacturaService');
 
 test('geminiProvider.extractJSON extrae JSON limpio, con markdown o rodeado de texto', () => {
   assert.deepEqual(gemini.extractJSON('{"ok":true,"n":3}'), { ok: true, n: 3 });
@@ -278,4 +279,125 @@ test('iaImagenService.mejorarFotoReceta respeta modo preview (puede_guardar=fals
   assert.equal(rPropia.es_preview, false);
   assert.equal(rPropia.puede_guardar, true);
   assert.equal(rPropia.restantes_hoy, 2);
+});
+
+test('iaFacturaService.cargarDocumentoFactura acepta fotos y PDF y rechaza formatos inválidos', () => {
+  const okPdf = iaFactura.cargarDocumentoFactura({
+    fileDataUrl: `data:application/pdf;base64,${Buffer.from('%PDF-1.4 test').toString('base64')}`,
+  });
+  assert.equal(okPdf.ok, true);
+  assert.equal(okPdf.mimeType, 'application/pdf');
+
+  const okImg = iaFactura.cargarDocumentoFactura({
+    fileDataUrl: `data:image/jpg;base64,${Buffer.from('jpg-bytes').toString('base64')}`,
+  });
+  assert.equal(okImg.ok, true);
+  assert.equal(okImg.mimeType, 'image/jpeg');
+
+  const bad = iaFactura.cargarDocumentoFactura({
+    fileDataUrl: `data:text/plain;base64,${Buffer.from('hola').toString('base64')}`,
+  });
+  assert.equal(bad.error, 'ia_archivo_invalido');
+});
+
+test('iaFacturaService.normalizarFacturaIA normaliza CUIT, fecha AR, montos y detecta diferencia de total', () => {
+  const { factura, advertencias } = iaFactura.normalizarFacturaIA({
+    proveedor: { nombre: 'Dist. Norte', cuit: '30712345678' },
+    comprobante: { tipo: 'Factura A', prefijo: '12', numero: '4567', fecha: '14/12/2026', moneda: 'ARS' },
+    renglones: [
+      { descripcion: 'Muzzarella Barra', cantidad: 10, unidad: 'kg', precio_unitario: 8500, alicuota_iva: 21 },
+    ],
+    percepciones: [{ tipo: 'IIBB Buenos Aires', importe: 2550 }],
+    total: 105400,
+  });
+  assert.equal(factura.proveedor.cuit, '30-71234567-8');
+  assert.equal(factura.comprobante.tipo, 'FcA');
+  assert.equal(factura.comprobante.prefijo, '0012');
+  assert.equal(factura.comprobante.numero, '00004567');
+  assert.equal(factura.comprobante.fecha, '2026-12-14');
+  assert.equal(factura.renglones[0].neto, 85000);
+  assert.equal(factura.percepciones[0].tipo, 'Perc. IIBB PBA');
+  assert.equal(factura.total_calculado, 105400);
+  assert.equal(advertencias.length, 0);
+
+  // Si el total declarado difiere de la suma, avisa para revisar
+  const { advertencias: advDiff } = iaFactura.normalizarFacturaIA({
+    proveedor: { nombre: 'Dist. Norte', cuit: '30-71234567-8' },
+    comprobante: { tipo: 'FcA', prefijo: '0001', numero: '00000001', fecha: '2026-12-14' },
+    renglones: [{ descripcion: 'Aceite', cantidad: 2, precio_unitario: 5000, alicuota_iva: 21 }],
+    total: 15000,
+  });
+  assert.ok(advDiff.some((m) => m.includes('difiere del total leído')));
+});
+
+test('iaFacturaService.leerFactura respeta modo preview vs propia y registra uso', async () => {
+  let uso = null;
+  const mockGemini = {
+    generarTexto: async () => ({
+      ok: true,
+      modelo: 'gemini-2.5-flash',
+      json: {
+        proveedor: { nombre: 'Provifood SA', cuit: '30-70999888-7' },
+        comprobante: { tipo: 'FcA', prefijo: '0003', numero: '00121683', fecha: '2026-12-10', moneda: 'ARS' },
+        renglones: [{ descripcion: 'Barbacoa 3 kg', cantidad: 3, precio_unitario: 16000, neto: 48000, alicuota_iva: 21 }],
+        percepciones: [],
+        impuestos_internos: 0,
+        total: 58080,
+      },
+      usage: { tokensIn: 1800, tokensOut: 450, totalTokens: 2250 },
+      costoEstimadoUsd: 0.003,
+    }),
+  };
+  const mockPool = {
+    query: async (sql) => {
+      if (sql.includes('gestion_proveedores')) {
+        return { rows: [{ id: 77, nombre: 'PROVIFOOD', razon: 'PROVIFOOD SA', cuit: '30-70999888-7' }] };
+      }
+      if (sql.includes('FROM insumos')) {
+        return { rows: [{ id: 12, codigo: '3963', nombre: 'Barbacoa 3 kg', medida: 'K' }] };
+      }
+      return { rows: [] };
+    },
+  };
+
+  const rPrev = await iaFactura.leerFactura({
+    businessId: 210,
+    userId: 5,
+    fileDataUrl: `data:image/jpeg;base64,${Buffer.from('fake-img').toString('base64')}`,
+  }, {
+    gemini: mockGemini,
+    pool: mockPool,
+    iaCuotas: {
+      verificarDisponibilidad: async () => ({
+        permitido: true, modo: 'preview', organizationId: 20, businessId: 210, branchId: null,
+        apiKey: 'PREV', modeloTexto: 'gemini-2.5-flash', restantesFuncion: 2,
+      }),
+      registrarUso: async (u) => { uso = u; },
+    },
+  });
+  assert.equal(rPrev.ok, true);
+  assert.equal(rPrev.es_preview, true);
+  assert.equal(rPrev.puede_aplicar, false);
+  assert.equal(rPrev.factura.proveedor_match.id, 77);
+  assert.equal(rPrev.factura.renglones[0].insumo_sugerido.codigo, '3963');
+  assert.equal(uso.funcion, 'leer_factura');
+
+  const rPropia = await iaFactura.leerFactura({
+    businessId: 210,
+    userId: 5,
+    fileDataUrl: `data:application/pdf;base64,${Buffer.from('%PDF').toString('base64')}`,
+  }, {
+    gemini: mockGemini,
+    pool: mockPool,
+    iaCuotas: {
+      verificarDisponibilidad: async () => ({
+        permitido: true, modo: 'propia', organizationId: 20, businessId: 210, branchId: null,
+        apiKey: 'CLIENT_KEY', modeloTexto: 'gemini-2.5-flash', restantesFuncion: 15,
+      }),
+      registrarUso: async () => {},
+    },
+  });
+  assert.equal(rPropia.ok, true);
+  assert.equal(rPropia.puede_aplicar, true);
+  assert.equal(rPropia.restantes_hoy, 14);
 });
