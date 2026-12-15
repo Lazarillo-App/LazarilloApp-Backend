@@ -172,6 +172,20 @@ router.get('/m/gastos-estacional', responder((req) =>
   api.obtenerGastosEstacional({ ...ambito(req), anio: entero(paramsDe(req), 'anio'), mes: entero(paramsDe(req), 'mes') })));
 router.get('/m/anual', responder((req) =>
   api.obtenerAnual({ ...ambito(req), anio: entero(paramsDe(req), 'anio') })));
+// Cierres mensuales (Diego 15/12/2026, #229): lo grabado de cada mes (food cost, teórico, personal).
+// ?calcular=AAAA-MM devuelve el cálculo de ese mes SIN grabarlo (para comparar contra la pantalla).
+router.get('/cierres', responder(async (req) => {
+  const cierres = require('../services/cierresMensuales');
+  const sp = paramsDe(req);
+  const suc = sp.get('sucursal');
+  const sucursal = suc == null || suc === '' || suc === 'all' ? 'todas' : (suc === 'none' || suc === 'null' ? 'principal' : suc);
+  const calcular = sp.get('calcular');
+  if (calcular) {
+    if (!/^\d{4}-\d{2}$/.test(calcular)) throw new api.ErrorDatos('calcular: AAAA-MM');
+    return cierres.calcularCierre({ business: req.business, organizationId: req.gestion.organizationId, sucursal, mes: calcular });
+  }
+  return { cierres: await cierres.listar({ businessId: req.gestion.businessId, sucursal }) };
+}));
 router.get('/dashboard/actualizado', responder((req) => api.obtenerActualizado(ambito(req))));
 router.get('/dashboard/rango-anios', responder((req) => api.obtenerRangoAnios(ambito(req))));
 
