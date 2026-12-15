@@ -5,13 +5,31 @@
 //   1) GRATIS (Diego, 08/11: "probemos con las opciones gratis primero"): lee la
 //      web del local (meta descripción, logo, links a Instagram/Facebook/TikTok).
 //   2) Si sigue faltando descripción: plantilla con el tipo y la ciudad de Google.
-//   3) IA con búsqueda web (Claude + web_search) SOLO si COMPLETAR_CON_IA=1.
+//   3) IA con búsqueda web: Gemini + Google Search con la clave de vista previa de Lazarillo
+//      (Diego 15/12/2026: «sumarlo al alta así trae los logos»). Es una vez por local y cuesta
+//      ~USD 0,016: no descuenta los usos gratis del cliente. Topes anti-abuso por IP y por día
+//      (la ruta es pública). Se apaga con COMPLETAR_IA_OFF=1. Claude queda como alternativa
+//      solo si COMPLETAR_CON_IA=1 y no hay clave de Gemini.
 // El logo se baja en el servidor y vuelve como data URL (sin CORS en el navegador).
 //
 // body: { nombre, direccion?, ciudad?, web?, tipo?, falta?: ['logo','descripcion','instagram','facebook','tiktok','web'] }
 // resp: { web, instagram, facebook, tiktok, descripcion, descripcionFuente: 'web'|'plantilla'|'ia'|'', logos: [dataUrl, ...] }
 
+const gemini = require('../services/ia/geminiProvider');
+
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
+// Topes del completado con IA (ruta pública): por IP y total por día (hora de Argentina).
+const TOPE_IA_POR_IP = 4;
+const TOPE_IA_POR_DIA = 150;
+const usoIA = { dia: '', total: 0, porIp: new Map() };
+function iaPermitida(ip) {
+  const dia = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+  if (usoIA.dia !== dia) { usoIA.dia = dia; usoIA.total = 0; usoIA.porIp = new Map(); }
+  const n = usoIA.porIp.get(ip) || 0;
+  if (usoIA.total >= TOPE_IA_POR_DIA || n >= TOPE_IA_POR_IP) return false;
+  usoIA.total += 1; usoIA.porIp.set(ip, n + 1);
+  return true;
+}
 const MODEL = 'claude-sonnet-5';
 const CAMPOS = ['logo', 'descripcion', 'instagram', 'facebook', 'tiktok', 'web'];
 const SYSTEM_IA = `Sos el asistente de alta de Lazarillo (gestión gastronómica, Argentina). Buscás en la web datos OFICIALES de UN local puntual.
@@ -123,9 +141,33 @@ async function leerWeb(url) {
 }
 exports._leerWeb = leerWeb;
 
+function pedidoIA({ nombre, direccion, ciudad, web, falta }) {
+  return `Local: ${String(nombre).trim()}${direccion ? `\nDirección: ${direccion}` : ''}${ciudad ? `\nCiudad: ${ciudad}` : ''}${web ? `\nWeb conocida: ${web}` : ''}\nDatos que faltan: ${falta.join(', ')}`;
+}
+
+// Gemini + Google Search con la clave de vista previa del servidor.
+async function buscarConGemini(datos, deps = {}) {
+  const apiKey = String(process.env.GEMINI_PREVIEW_API_KEY || '').trim();
+  if (!apiKey) return null;
+  const r = await (deps.gemini || gemini).generarTexto({
+    apiKey,
+    system: SYSTEM_IA,
+    parts: [{ text: pedidoIA(datos) }],
+    json: true,
+    webSearch: true,
+    maxOutputTokens: 1200,
+    temperature: 0.1,
+    timeoutMs: 45000,
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+  if (!r || r.error) { console.error('[places/completar] Gemini:', r?.error || 'sin respuesta'); return null; }
+  return r.json && typeof r.json === 'object' ? r.json : null;
+}
+exports._buscarConGemini = buscarConGemini;
+
 async function buscarConIA({ nombre, direccion, ciudad, web, falta }) {
   const system = SYSTEM_IA;
-  const user = `Local: ${String(nombre).trim()}${direccion ? `\nDirección: ${direccion}` : ''}${ciudad ? `\nCiudad: ${ciudad}` : ''}${web ? `\nWeb conocida: ${web}` : ''}\nDatos que faltan: ${falta.join(', ')}`;
+  const user = pedidoIA({ nombre, direccion, ciudad, web, falta });
   const resp = await fetch(ANTHROPIC_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
@@ -161,10 +203,14 @@ exports.completar = async (req, res) => {
       cands.push(...w.logos);
     }
 
-    // 2) IA con búsqueda web, solo si está prendida y sigue faltando algo
+    // 2) IA con búsqueda web, si sigue faltando algo (o el logo y la web no dio ninguno)
     const sigueFaltando = falta.filter((k) => (k === 'logo' ? false : !out[k]));
-    if (process.env.COMPLETAR_CON_IA === '1' && process.env.ANTHROPIC_API_KEY && sigueFaltando.length) {
-      const j = await buscarConIA({ nombre, direccion, ciudad, web: webLocal, falta: [...sigueFaltando, ...(falta.includes('logo') ? ['logo'] : [])] });
+    const faltaLogo = falta.includes('logo') && cands.length === 0;
+    const hayGemini = !!String(process.env.GEMINI_PREVIEW_API_KEY || '').trim() && process.env.COMPLETAR_IA_OFF !== '1';
+    const hayClaude = process.env.COMPLETAR_CON_IA === '1' && !!process.env.ANTHROPIC_API_KEY;
+    if ((sigueFaltando.length || faltaLogo) && (hayGemini || hayClaude) && iaPermitida(String(req.ip || req.headers['x-forwarded-for'] || ''))) {
+      const datos = { nombre, direccion, ciudad, web: webLocal, falta: [...sigueFaltando, ...(falta.includes('logo') ? ['logo'] : [])] };
+      const j = hayGemini ? await buscarConGemini(datos) : await buscarConIA(datos);
       if (j) {
         for (const k of ['web', 'instagram', 'facebook', 'tiktok']) if (falta.includes(k) && !out[k]) out[k] = limpiaUrl(j[k]);
         if (falta.includes('descripcion') && !out.descripcion && typeof j.descripcion === 'string' && j.descripcion.trim()) { out.descripcion = j.descripcion.trim().slice(0, 600); out.descripcionFuente = 'ia'; }
