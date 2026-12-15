@@ -1,0 +1,12 @@
+[
+ {
+  "clave": "2026-12-15-que-recomendar-01",
+  "tipo": "tarea",
+  "titulo": "Qué recomendar: estrategia de venta para mozos y redes (matriz vende × deja)",
+  "modulo": "tableros",
+  "prioridad": "alta",
+  "estado": "en_curso",
+  "business_id": 147,
+  "detalle": "Diego 15/12: la CM tiene que saber qué mostrar (lo más rentable y lo más vendido, no lo que se vende poco). Le encantó el cuadrante (ingeniería de menú: se vende × deja por plato, dentro de cada rubro) y pidió que sirva también para los MOZOS: «es estrategia de venta del restaurante, no solo para marketing». Los platos nuevos no entran. Operación › Qué recomendar (/recomendar): Recomendá (deja mucho, se pide poco) · Estrellas · Salen solos · No ofrecer; tocar un plato muestra sus ingredientes. El Staff (mozos, CM) ve los cuadrantes sin precios ni costos; dueño y admin, además la matriz y cuánto deja cada plato. Back: services/queRecomendar.js + GET /api/businesses/:id/que-recomendar (~11 ms en Container Bar). Yurest: su ingeniería de menú es para el dueño; acá la bajamos al salón y a las redes sin mostrar costos."
+ }
+]
