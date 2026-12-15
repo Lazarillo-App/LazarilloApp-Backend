@@ -1,0 +1,17 @@
+[
+ {
+  "clave": "2026-12-15-guia-novedades",
+  "tipo": "guia_parche",
+  "buscar": "· Vale para un sector entero o para una parte de una pantalla.\n\nUn mockup propio sirve",
+  "reemplazar": "· Vale para un sector entero o para una parte de una pantalla.\n\nNovedades de Lazarillo (Diego 15/12/2026): lo nuevo se anuncia en el chip\n«Lazarillo» de «Hoy en tu negocio» (Inicio), no cuando se termina de programar\nsino cuando se HABILITA para un negocio en Funciones por negocio.\n· Entra: una función que el usuario puede usar y que le cambia algo en su día\n  (ej. Qué recomendar, la guía de compras).\n· No entra: arreglos, cambios visuales, cosas internas o que solo ven los super\n  usuarios.\n· Le llega a quien ve ese sector (la de Qué recomendar, a mozos y dueño; la de\n  Conciliación, no a los mozos).\n· Formato de noticia: titular, dos líneas y «Ver la guía».\n· Se publica sola al habilitar la función, para ese negocio: nadie tiene que\n  acordarse de anunciarla. Toda función nueva sale con su novedad redactada.\n\nUn mockup propio sirve"
+ },
+ {
+  "clave": "2026-12-15-novedades-automaticas",
+  "tipo": "tarea",
+  "titulo": "Novedades de Lazarillo automáticas al habilitar una función",
+  "modulo": "general",
+  "prioridad": "normal",
+  "estado": "pendiente",
+  "detalle": "Diego 15/12/2026 (regla en la Guía). Cuando un super usuario habilita una función en Funciones por negocio (la saca del default o se la pone a un negocio), aparece sola su novedad en el chip «Lazarillo» de Hoy en tu negocio de ese negocio, solo para los roles que ven ese sector. Cada función tiene su novedad redactada (titular, dos líneas, link a su guía). Hoy NOVEDADES_LAZARILLO es una lista fija en HoyEnTuNegocio.jsx; se relaciona con #192 (editarlas desde Panel super). Primera candidata: Qué recomendar."
+ }
+]
