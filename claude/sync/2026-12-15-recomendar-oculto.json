@@ -1,0 +1,15 @@
+[
+ {
+  "clave": "2026-12-15-recomendar-oculto",
+  "tipo": "funciones_ocultas",
+  "agregar": [
+   "recomendar"
+  ]
+ },
+ {
+  "clave": "2026-12-15-que-recomendar-04",
+  "tipo": "cambio",
+  "titulo": "Qué recomendar: estrategia de venta para mozos y redes (matriz vende × deja)",
+  "nota": "Diego 15/12: «recordá todo esto apagado por default salvo super usuarios». «recomendar» pasa al default de Funciones por negocio (oculto) y la ruta del servidor tiene requireFuncion('recomendar'). Para habilitarlo: Panel super › Funciones por negocio › quitar «recomendar» (y el área Operación, que también está oculta por default). Suma la tarjeta en el Inicio (grupo Operación)."
+ }
+]

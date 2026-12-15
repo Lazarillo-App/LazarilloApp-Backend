@@ -8,7 +8,7 @@
 const ajustes = require('../services/ajustesService');
 
 const AREA_DE = {
-  tableros: 'operacion', produccion: 'operacion', mantenimiento: 'operacion',
+  tableros: 'operacion', recomendar: 'operacion', produccion: 'operacion', mantenimiento: 'operacion',
   rrhh: 'rrhh',
   'rrhh-cronogramas': 'rrhh', 'rrhh-nomina': 'rrhh', 'rrhh-liquidacion': 'rrhh', 'rrhh-fichaje': 'rrhh',
   resultados: 'rentabilidad', recetas: 'rentabilidad', presupuestador: 'rentabilidad',
