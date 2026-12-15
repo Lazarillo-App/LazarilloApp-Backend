@@ -4,14 +4,17 @@
 // Diego: «esto aplica para mozos también, es estrategia de venta del restaurante, no solo para
 // marketing». Los platos nuevos no entran.
 //
-// Método (ingeniería de menú, Kasavana y Smith), dentro de cada rubro del POS (comida con comida,
-// bebida con bebida), con las ventas de los últimos 30 días:
+// Método (ingeniería de menú), dentro de cada rubro del POS (comida con comida, bebida con bebida),
+// con las ventas de los últimos 30 días:
 //   · Deja por plato = precio promedio cobrado (ventas ÷ unidades) − costo de la receta (por porción).
-//   · Vende mucho  = unidades ≥ 70 % del promedio de unidades del rubro.
-//   · Deja mucho   = deja por plato ≥ promedio ponderado (por unidades) de lo que deja el rubro.
+//   · Vende mucho  = unidades ≥ las del plato del medio del rubro (la mediana).
+//   · Deja mucho   = deja por plato ≥ lo que deja el plato del medio del rubro.
+// La mediana (y no el 70 % del promedio de Kasavana y Smith) porque los rubros largos tienen muchos
+// platos que casi no salen y bajaban tanto el corte que un plato de 25 por mes ya era «popular».
 // Cuadrantes: estrella (mucho y mucho), empujar (deja mucho, vende poco), no_gastar (vende mucho,
 // deja poco), no_mostrar (poco y poco). Dentro de cada uno, ordenados por lo que mueven en el mes.
 // Los platos nuevos (sin ventas antes de los 30 días) no entran: todavía no se sabe dónde caen.
+// Los que se vendieron menos de 4 veces en el mes (casi fuera de carta) no entran.
 // Los adicionales (precio por debajo del 30 % del típico del rubro) quedan afuera.
 // Solo platos con receta cargada (sin costo no se puede saber cuánto dejan) y rubros con 4 o más.
 // El Staff (mozos, CM) ve el cuadrante y los ingredientes, nunca precios, costos ni lo que deja.
@@ -23,9 +26,14 @@ const base = () => require('../config/db');
 
 const DIAS = 30;
 const MIN_RUBRO = 4;
-const POPULAR = 0.7;
+const MIN_UNIDADES = 4;
 const MAX_INGREDIENTES = 12;
 const ADICIONAL = 0.3; // un artículo que cuesta menos del 30 % del precio típico del rubro es un adicional (extra cheddar)
+
+const medianaDe = (xs) => {
+  const a = [...xs].sort((x, y) => x - y); const k = Math.floor(a.length / 2);
+  return a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2;
+};
 
 /**
  * Clasifica las filas de un negocio. Puro (sin base) para poder probarlo.
@@ -48,11 +56,11 @@ function clasificar(filas = []) {
     // Los adicionales y extras no se recomiendan ni se comparan con los platos.
     const precios = todos.map((p) => p.precio).sort((a, b) => a - b);
     const mediana = precios[Math.floor(precios.length / 2)] || 0;
-    const platos = todos.filter((p) => p.precio >= mediana * ADICIONAL);
+    const platos = todos.filter((p) => p.precio >= mediana * ADICIONAL && p.unidades >= MIN_UNIDADES);
     if (platos.length < MIN_RUBRO) continue;
     const ut = platos.reduce((s, p) => s + p.unidades, 0);
-    const umbralUnidades = (ut / platos.length) * POPULAR;
-    const umbralDeja = platos.reduce((s, p) => s + p.deja * p.unidades, 0) / ut;
+    const umbralUnidades = medianaDe(platos.map((p) => p.unidades));
+    const umbralDeja = medianaDe(platos.map((p) => p.deja));
     for (const p of platos) {
       const vende = p.unidades >= umbralUnidades; const deja = p.deja >= umbralDeja;
       p.cuadrante = vende ? (deja ? 'estrella' : 'no_gastar') : (deja ? 'empujar' : 'no_mostrar');
@@ -120,4 +128,4 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   };
 }
 
-module.exports = { queRecomendar, clasificar, sinImportes, DIAS, MIN_RUBRO, POPULAR };
+module.exports = { queRecomendar, clasificar, sinImportes, DIAS, MIN_RUBRO, MIN_UNIDADES };
