@@ -23,7 +23,7 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 /* ───────────────── helpers ───────────────── */
 const slugify = (s = '') => {
   const out = String(s)
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFD').replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)+/g, '')
@@ -436,6 +436,44 @@ exports.remove = async (req, res) => {
     );
     console.log(`[remove biz=${bizId}] eliminadas ${delAgrupaciones.rowCount} agrupaciones movidas:`,
       delAgrupaciones.rows.map(r => r.nombre));
+
+    // Tablas que apuntan al negocio SIN «ON DELETE CASCADE» (15/12/2026: borrar un local nuevo
+    // daba server_error por gestion_equilibrio_variables, que se siembra al crearlo).
+    // - Si alguna es de DATOS (ventas, compras, pagos, empleados…) y tiene filas: no se borra,
+    //   se avisa (borrar plata registrada no se hace en silencio).
+    // - Si son solo de CONFIGURACIÓN (plantillas sembradas, ajustes): se borran primero.
+    const TABLAS_DE_DATOS = new Set([
+      'gestion_ventas', 'gestion_compras', 'gestion_detalle_compras', 'gestion_compras_huerfanas',
+      'gestion_pagos', 'gestion_pagos_proveedor', 'gestion_aplicaciones_pago_proveedor',
+      'gestion_pagos_internos', 'gestion_aplicaciones_pago_interno', 'gestion_empleados',
+      'gestion_liquidaciones_empleado', 'gestion_facturas_movil', 'gestion_flujo_caja_manual',
+      'maxi_purchases_staging', 'kit_pcs',
+    ]);
+    const { rows: fks } = await client.query(
+      `SELECT c.conrelid::regclass::text AS tabla, a.attname AS col
+         FROM pg_constraint c
+         JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+        WHERE c.contype = 'f' AND c.confrelid = 'app_businesses'::regclass
+          AND c.confdeltype NOT IN ('c', 'n', 'd')`
+    );
+    const conDatos = [];
+    for (const { tabla, col } of fks) {
+      if (!TABLAS_DE_DATOS.has(tabla)) continue;
+      const { rows: [r] } = await client.query(`SELECT EXISTS (SELECT 1 FROM ${tabla} WHERE ${col} = $1) AS hay`, [bizId]);
+      if (r?.hay) conDatos.push(tabla.replace(/^gestion_/, ''));
+    }
+    if (conDatos.length) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        error: 'Este local ya tiene datos cargados (ventas, compras, pagos o empleados) y no se puede borrar. Si no lo usás más, desactivalo.',
+        code: 'negocio_con_datos',
+        tablas: [...new Set(conDatos)],
+      });
+    }
+    for (const { tabla, col } of fks) {
+      if (TABLAS_DE_DATOS.has(tabla)) continue;
+      await client.query(`DELETE FROM ${tabla} WHERE ${col} = $1`, [bizId]);
+    }
 
     // Ahora sí, eliminar el negocio
     // (las agrupaciones con business_id = bizId se borran por ON DELETE CASCADE)
