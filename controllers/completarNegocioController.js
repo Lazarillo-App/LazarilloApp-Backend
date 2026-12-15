@@ -113,6 +113,9 @@ async function leerWeb(url) {
     // Instagram, Facebook y TikTok sin sesión devuelven su pantalla de login («Welcome back to
     // Instagram…»): esa descripción no es del local (15/12/2026). Se decodifican &amp; y compañía.
     const redSocial = /(^|\.)(instagram|facebook|fb|tiktok)\.com$/i.test((() => { try { return new URL(base).hostname; } catch { return ''; } })());
+    // Sin sesión, la página de una red social es su login: sus links (developers.facebook.com…)
+    // y su logo son de la red, no del local. No se toma nada de ahí.
+    if (redSocial) return out;
     const ent = (x) => x.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
     const desc = ent(meta('og:description') || meta('description'));
     if (!redSocial && desc && desc.length >= 25 && !/log ?in|sign ?in|iniciá sesión|inicia sesión|welcome back/i.test(desc)) out.descripcion = desc.replace(/\s+/g, ' ').slice(0, 400);
