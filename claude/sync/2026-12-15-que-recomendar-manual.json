@@ -1,0 +1,53 @@
+[
+ {
+  "clave": "2026-12-15-manual-que-recomendar",
+  "tipo": "manual_capitulo",
+  "id": "que-recomendar",
+  "grupo": "Operación",
+  "titulo": "Qué recomendar",
+  "guia_id": "que_recomendar",
+  "orden": 12,
+  "resumen": "Qué conviene ofrecer en la mesa y mostrar en las redes: cada plato según lo que se vende y lo que deja. Para mozos y para quien arma el contenido, sin mostrarles costos.",
+  "secciones": [
+   {
+    "id": "para-que-sirve",
+    "titulo": "Para qué sirve",
+    "pie": "",
+    "tip": "",
+    "imagen": "",
+    "texto": "Entrá a **Operación › Qué recomendar** desde el menú ☰. Es la estrategia de venta del lugar: qué platos conviene que el mozo ofrezca primero y cuáles mostrar en las redes.\n\nNo alcanza con mostrar lo que más se vende: un plato que vende mucho pero deja poco llena el salón y no suma. Y empujar algo que se vende poco solo sirve si deja plata. Por eso cada plato se mira con dos datos a la vez: **cuánto se vende** y **cuánto deja**."
+   },
+   {
+    "id": "los-cuatro-grupos",
+    "titulo": "Los cuatro grupos",
+    "pie": "",
+    "tip": "Tocá un plato para ver lo que lleva: sirve para que el mozo lo cuente en la mesa y para armar el posteo.",
+    "imagen": "",
+    "texto": "- **Recomendá**: dejan mucho y se piden poco. Es lo que más suma empujar: ofrecelos primero y mostralos en las redes.\n- **Estrellas**: se piden y dejan. Son la cara del lugar: que nunca falten en la mesa ni en las redes.\n- **Salen solos**: se piden mucho pero dejan poco. No hace falta empujarlos.\n- **No ofrecer**: ni se piden ni dejan. Mejor no ofrecerlos ni mostrarlos.\n\nDentro de cada grupo, primero los que más plata mueven en el mes."
+   },
+   {
+    "id": "como-se-calcula",
+    "titulo": "Cómo se calcula",
+    "pie": "",
+    "tip": "",
+    "imagen": "",
+    "texto": "Se toman las ventas de los **últimos 30 días**. **Deja por plato** es el precio promedio cobrado menos el costo de su receta.\n\nCada plato se compara con los de su **rubro** (comida con comida, tragos con tragos): «se pide mucho» es vender más que el plato del medio del rubro, y «deja mucho», dejar más que él. Elegí el rubro con los botones de arriba.\n\nEntran los platos con receta que se vendieron 4 veces o más. Los adicionales (un extra cheddar) y los platos nuevos no entran: todavía no se sabe dónde caen."
+   },
+   {
+    "id": "quien-ve-que",
+    "titulo": "Quién ve qué",
+    "pie": "",
+    "tip": "",
+    "imagen": "",
+    "texto": "El dueño y los administradores ven además la **matriz** (cada punto es un plato: más a la derecha, más se vende; más arriba, más deja) y cuánto deja cada plato.\n\nEl staff (mozos, quien arma las redes) entra desde **Qué recomendar** en su barra de arriba y ve los cuatro grupos y los ingredientes, **sin precios ni costos**.\n\nSi faltan recetas, la pantalla lo dice y lleva a cargarlas: sin el costo no se puede saber cuánto deja un plato."
+   }
+  ]
+ },
+ {
+  "clave": "2026-12-15-que-recomendar-02",
+  "tipo": "cambio",
+  "titulo": "Qué recomendar: estrategia de venta para mozos y redes (matriz vende × deja)",
+  "estado": "hecha",
+  "nota": "Hecho en testing: back #373 (servicio y endpoint) + #375 (corte por la mediana del rubro y mínimo 4 ventas) + front (pantalla /recomendar, menú ☰ › Operación, botón en el header del Staff, función por negocio «recomendar», guía de Anthony) + capítulo del Manual «Qué recomendar». Falta: ver con Diego si va también el chip en el Inicio y crear el subrol Marketing para la CM (lo arma el dueño en Equipo › Roles)."
+ }
+]
