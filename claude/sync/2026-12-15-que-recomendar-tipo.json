@@ -1,0 +1,16 @@
+[
+ {
+  "clave": "2026-12-15-manual-que-recomendar-tipo",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "como-se-calcula",
+  "buscar": "Cada plato se compara con los de su **rubro** (comida con comida, tragos con tragos): «se pide mucho» es vender más que el plato del medio del rubro, y «deja mucho», dejar más que él. Elegí el rubro con los botones de arriba.",
+  "reemplazar": "Cada plato se compara con los de su **tipo**: principales con principales, platos para compartir entre sí, picoteos entre sí, acompañamientos, kids y postres (el tipo sale del subrubro; bebidas y tragos se comparan por rubro). «Se pide mucho» es vender más que el plato del medio, y «deja mucho», dejar **por persona** más que él. Elegí el tipo con los botones de arriba.\n\n**Para cuántos rinde** sale de la receta («Para cuántos comensales»): lo que deja un plato se divide por esa cantidad, así una tabla para 3 se compara como 3 platos. Si no está cargado, un plato para compartir usa el **sugerido por su precio** (su precio dividido por el de un plato principal típico): se ve en cursiva y, en la receta, como «sugerido» hasta que alguien lo corrija."
+ },
+ {
+  "clave": "2026-12-15-que-recomendar-03",
+  "tipo": "cambio",
+  "titulo": "Qué recomendar: estrategia de venta para mozos y redes (matriz vende × deja)",
+  "nota": "Diego 15/12: no coincidía con lo que él haría a mano; «eso se sabe resolviendo para cuántos rinde cada plato o si es principal, entrada o picoteo». Ahora: en comida cada plato compite con los de su TIPO (deducido del subrubro: principal, para compartir, picoteo, acompañamiento, kids, postre; adicionales y festejos afuera) y lo que deja se mide POR PERSONA. Para cuántos rinde: recetas.comensales si es más de 1; si no, en los platos para compartir, el sugerido = precio ÷ precio del principal del medio (mínimo 2); Diego: «sugerencia, y en la receta hasta tanto se corrija» → la receta lo muestra como «Para N · sugerido» y no lo guarda hasta que alguien lo cambie. Sugeridos en Container Bar: Metrochancha 3, Tacómetro 3, Metromila 2 (Festival, Degustaciones y Metronesa ya tenían 2 cargado)."
+ }
+]
