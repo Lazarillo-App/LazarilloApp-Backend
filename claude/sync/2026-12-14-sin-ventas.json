@@ -1,0 +1,25 @@
+[
+ {
+  "clave": "2026-12-14-manual-sin-ventas",
+  "tipo": "manual_seccion",
+  "capitulo": "articulos",
+  "seccion": "que-mirar",
+  "buscar": "**A revisar**, **Nuevos**",
+  "reemplazar": "**A revisar** (primero, lo que no se vende hace más de 90 días, para discontinuar; después los costos y recetas sospechosos), **Nuevos**"
+ },
+ {
+  "clave": "2026-12-14-sin-ventas-01",
+  "tipo": "tarea",
+  "titulo": "A revisar: «Sin ventas en más de 90 días» primero",
+  "modulo": "recetas",
+  "prioridad": "normal",
+  "detalle": "Diego 14/12: en A revisar, el primer grupo es lo que no se vendió en 90 días (sin contar altas recientes ni discontinuados; las salidas de stock cuentan como movimiento). Hecho en front #648. Ojo: el Bar ve artículos libres de la organización que se venden en otro local (FC/San Justo); hoy pueden aparecer como sin ventas en el Bar."
+ },
+ {
+  "clave": "2026-12-14-sin-ventas-02",
+  "tipo": "cambio",
+  "titulo": "A revisar: «Sin ventas en más de 90 días» primero",
+  "estado": "hecha",
+  "nota": "Front #648."
+ }
+]
