@@ -1,0 +1,20 @@
+[
+ {
+  "clave": "2026-12-15-manual-a-revisar-motivo",
+  "tipo": "manual_seccion",
+  "capitulo": "articulos",
+  "seccion": "que-mirar",
+  "buscar": "después los costos y recetas sospechosos)",
+  "reemplazar": "después los costos y recetas sospechosos; en el celular, el desplegable **Motivo** muestra uno solo, con cuántos hay de cada uno)"
+ },
+ {
+  "clave": "2026-12-15-a-revisar-motivo-01",
+  "tipo": "tarea",
+  "titulo": "A revisar en el celular: desplegable «Motivo»",
+  "modulo": "recetas",
+  "prioridad": "normal",
+  "estado": "hecha",
+  "business_id": 147,
+  "detalle": "Diego 15/12 («¿dónde está?»): en el celular A revisar no dejaba ver un solo motivo. Hecho en front #653: al lado de Agrupación aparece «Motivo» (Todos y cada motivo con su cantidad, primero Sin ventas en más de 90 días). La guía de Anthony de Artículos no cambia de pasos."
+ }
+]
