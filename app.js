@@ -380,6 +380,8 @@ const PORT = process.env.PORT || 4000;
     { const fer = require('./services/feriadosService'); fer.refrescarNacionales(); setInterval(fer.refrescarNacionales, 6 * 3600 * 1000).unref(); }
     // Primera carga de salidas de stock sin venta (informe 27) — pendiente #109, 17/11/2026.
     require('./services/tareasUnicas/salidasStockInicial').programar();
+    // Primera carga de los cierres mensuales (food cost, teórico, personal) — #229, 15/12/2026.
+    require('./services/tareasUnicas/cierresRelleno').programar();
   } catch (err) {
     console.error('❌ Error ejecutando migraciones:', err);
     process.exit(1);
