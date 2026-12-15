@@ -46,6 +46,15 @@ router.get('/:businessId/hoy', async (req, res, next) => {
   try { res.json(await require('../services/hoyEnTuNegocio').avisosDe(Number(req.params.businessId))); } catch (e) { next(e); }
 });
 
+// GET /api/businesses/:businessId/que-recomendar
+// Estrategia de venta (Diego 15/12/2026): qué mostrar y ofrecer, para mozos y redes. El Staff ve
+// los cuadrantes y los ingredientes, sin precios, costos ni lo que deja cada plato.
+router.get('/:businessId/que-recomendar', async (req, res, next) => {
+  try {
+    res.json(await require('../services/queRecomendar').queRecomendar(Number(req.params.businessId), { staff: req.businessRole === 'staff' }));
+  } catch (e) { next(e); }
+});
+
 // POST / DELETE /api/businesses/:businessId/hoy/recetas/:articleId/ok
 // «No le falta nada» en una receta para revisar (Diego 10/12/2026): su costo % queda como el correcto.
 const hoyOk = (borrar) => async (req, res, next) => {
