@@ -92,8 +92,12 @@ async function leerWeb(url) {
     const attr = (tag, name) => { const m = tag.match(new RegExp(`${name}\\s*=\\s*["']([^"']*)["']`, 'i')); return m ? m[1].trim() : ''; };
     const metas = html.match(/<meta\b[^>]*>/gi) || [];
     const meta = (k) => { for (const m of metas) { const n = (attr(m, 'name') || attr(m, 'property')).toLowerCase(); if (n === k) return attr(m, 'content'); } return ''; };
-    const desc = meta('og:description') || meta('description');
-    if (desc && desc.length >= 25) out.descripcion = desc.replace(/\s+/g, ' ').slice(0, 400);
+    // Instagram, Facebook y TikTok sin sesión devuelven su pantalla de login («Welcome back to
+    // Instagram…»): esa descripción no es del local (15/12/2026). Se decodifican &amp; y compañía.
+    const redSocial = /(^|\.)(instagram|facebook|fb|tiktok)\.com$/i.test((() => { try { return new URL(base).hostname; } catch { return ''; } })());
+    const ent = (x) => x.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    const desc = ent(meta('og:description') || meta('description'));
+    if (!redSocial && desc && desc.length >= 25 && !/log ?in|sign ?in|iniciá sesión|inicia sesión|welcome back/i.test(desc)) out.descripcion = desc.replace(/\s+/g, ' ').slice(0, 400);
     // Logos: apple-touch-icon / íconos grandes → <img> con "logo" → og:image.
     // En una página de plataforma (Waitry, Fudo…) los íconos son de la plataforma: se
     // saltean y primero va og:image, que suele ser la imagen del local.
