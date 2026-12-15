@@ -171,6 +171,12 @@ async function mejorarFotoReceta({
       errorCode: res.error,
       meta: { estilo, articuloId },
     }).catch(() => {});
+    if (esPreview && (res.error === 'ia_cuota_google_agotada' || res.error === 'ia_clave_invalida')) {
+      return {
+        ...res,
+        message: 'La vista previa gratuita de fotos no está disponible en este momento (requiere facturación activa en Google). Conectá tu propia API Key de Google Gemini en Configuración › Conexiones.',
+      };
+    }
     return res;
   }
 

@@ -483,6 +483,12 @@ async function leerFactura({
       errorCode: errCode,
       meta: { mimeType: doc.mimeType },
     }).catch(() => {});
+    if (esPreview && (res.error === 'ia_cuota_google_agotada' || res.error === 'ia_clave_invalida')) {
+      return {
+        ...res,
+        message: 'La vista previa gratuita alcanzó su límite en este momento. Conectá tu propia API Key de Google Gemini en Configuración › Conexiones.',
+      };
+    }
     return res.error
       ? res
       : { error: 'ia_respuesta_invalida', message: 'La IA no pudo interpretar la factura. Probá con una foto más nítida y bien iluminada.' };
