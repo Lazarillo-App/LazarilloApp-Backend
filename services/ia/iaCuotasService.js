@@ -139,8 +139,16 @@ function previewKeyServidor() {
   return k || null;
 }
 
+// GEMINI_PREVIEW_OFF="mejorar_imagen,web_precios" apaga la vista previa de esas funciones
+// (Diego 15/12/2026: mientras la clave de Lazarillo esté en el plan gratis de Google, solo
+// Leer factura; las demás se muestran como agotadas, no con error).
+function previewApagadaPorConfig(funcion) {
+  return String(process.env.GEMINI_PREVIEW_OFF || '').split(',').map((x) => x.trim()).filter(Boolean).includes(funcion);
+}
+
 function previewHabilitadoParaFuncion(funcion) {
   if (!previewKeyServidor()) return false;
+  if (previewApagadaPorConfig(funcion)) return false;
   if (funcion === 'mejorar_imagen') {
     const v = String(process.env.GEMINI_PREVIEW_IMAGENES || '').trim().toLowerCase();
     return v === 'true' || v === '1' || v === 'yes';
@@ -205,6 +213,7 @@ function evaluarDisponibilidad({
   usoHoySucursal = { tokens: 0, llamadasFuncion: 0 },
   previewsUsadosFuncion = 0,
   hayPreviewKey = false,
+  previewApagado = false,
 }) {
   const metaFunc = FUNCIONES[funcion];
   if (!metaFunc) return { permitido: false, motivo: 'funcion_invalida', message: 'Función de IA no reconocida.' };
@@ -290,6 +299,15 @@ function evaluarDisponibilidad({
 
   // Sin clave propia: modo vista previa gratuita
   const restantesPreview = Math.max(0, PREVIEW_LIMITE_POR_FUNCION - Number(previewsUsadosFuncion || 0));
+  if (!hayPreviewKey && previewApagado) {
+    return {
+      permitido: false,
+      modo: 'preview',
+      motivo: 'preview_agotado',
+      message: `Las vistas previas gratis de ${metaFunc.nombre.toLowerCase()} están agotadas. Conectá tu cuenta de Google Gemini en Configuración › Conexiones para usarla.`,
+      restantesPreview: 0,
+    };
+  }
   if (!hayPreviewKey) {
     return {
       permitido: false,
@@ -396,6 +414,7 @@ async function verificarDisponibilidad({ businessId, branchId = null, funcion, d
     usoHoySucursal: { tokens: tokSuc, llamadasFuncion: llamFuncSuc },
     previewsUsadosFuncion: Number(prevRes.rows[0]?.n || 0),
     hayPreviewKey: previewHabilitadoParaFuncion(funcion),
+    previewApagado: !!previewKey && !previewHabilitadoParaFuncion(funcion),
   });
 
   if (!decision.permitido) return decision;
