@@ -18,6 +18,14 @@
 // Los adicionales (precio por debajo del 30 % del típico del rubro) quedan afuera.
 // Solo platos con receta cargada (sin costo no se puede saber cuánto dejan) y rubros con 4 o más.
 // El Staff (mozos, CM) ve el cuadrante y los ingredientes, nunca precios, costos ni lo que deja.
+//
+// Por tipo de plato y por persona (Diego 15/12/2026: «eso se sabe resolviendo para cuántos rinde cada
+// plato o si es principal, entrada o picoteo»): en la comida, cada plato compite con los de su TIPO
+// (principal, para compartir, entrada o picoteo, acompañamiento, kids, postre), deducido del subrubro;
+// y lo que deja se divide por los comensales. Si la receta no tiene cargado para cuántos rinde (está en
+// 1), un plato para compartir usa el SUGERIDO: su precio ÷ el precio del principal del medio del
+// negocio, redondeado (mínimo 2). Diego: «sugerencia, y en la receta hasta tanto se corrija».
+// Bebidas, tragos y cafetería siguen comparándose por rubro.
 // Nada atado a un POS: ventas de sales_daily_items, artículos de maxi_articles (tabla común de
 // artículos del POS), recetas de Lazarillo.
 'use strict';
@@ -30,6 +38,38 @@ const MIN_UNIDADES = 4;
 const MAX_INGREDIENTES = 12;
 const ADICIONAL = 0.3; // un artículo que cuesta menos del 30 % del precio típico del rubro es un adicional (extra cheddar)
 
+// Tipo de plato por el nombre del subrubro (sirve para cualquier POS; lo que no se reconoce queda
+// en su rubro). 'afuera' = no es un plato para recomendar (adicionales, elaborados, festejos…).
+const TIPOS = [
+  ['afuera', /adicional|extra|elaborad|panader|festejo|para llevar|promoci|sin precio|marketplace|insumo/i],
+  ['compartir', /compartir|tabla|picada|degustaci|balde/i],
+  ['picoteo', /finger|picoteo|entrada|tapeo|snack/i],
+  ['acompanamiento', /guarni|acompa/i],
+  ['kids', /kid|infant|niñ/i],
+  ['postre', /postre|pasteler|dulce/i],
+  ['principal', /hamburg|sandw|burrito|sangu|al plato|ensalad|wrap|pizza|pasta|milanes|principal|plato|carne|pollo|minuta/i],
+];
+const NOMBRE_TIPO = { principal: 'Principales', compartir: 'Para compartir', picoteo: 'Entradas y picoteo',
+  acompanamiento: 'Acompañamientos', kids: 'Kids', postre: 'Postres' };
+const ES_BEBIDA = /bebid|coctel|trago|cafe|vino|cervez|barra|drink/i;
+function tipoDe(subrubro, rubro) {
+  if (ES_BEBIDA.test(String(rubro || ''))) return null;
+  const s = String(subrubro || '');
+  for (const [t, re] of TIPOS) if (re.test(s)) return t;
+  return null;
+}
+
+/** Para cuántos rinde: lo cargado en la receta si es más de 1; si no, el sugerido de un plato para
+ *  compartir (precio ÷ precio del principal del medio, mínimo 2); si no, 1. */
+function comensalesDe({ cargados, tipo, precio, precioPrincipal }) {
+  const c = Number(cargados) || 0;
+  if (c > 1) return { comensales: c, sugerido: false };
+  if (tipo === 'compartir' && precio > 0 && precioPrincipal > 0) {
+    return { comensales: Math.min(10, Math.max(2, Math.round(precio / precioPrincipal))), sugerido: true };
+  }
+  return { comensales: 1, sugerido: false };
+}
+
 const medianaDe = (xs) => {
   const a = [...xs].sort((x, y) => x - y); const k = Math.floor(a.length / 2);
   return a.length % 2 ? a[k] : (a[k - 1] + a[k]) / 2;
@@ -39,15 +79,19 @@ const medianaDe = (xs) => {
  * Clasifica las filas de un negocio. Puro (sin base) para poder probarlo.
  * filas: [{ article_id, nombre, rubro, subrubro, u, m, costo, ingredientes }]
  */
-function clasificar(filas = []) {
+function clasificar(filas = [], { precioPrincipal = 0 } = {}) {
   const porRubro = new Map();
   for (const f of filas) {
     const u = Number(f.u) || 0; const m = Number(f.m) || 0; const costo = Number(f.costo) || 0;
     if (u <= 0 || m <= 0 || costo <= 0) continue;
-    const rubro = (f.rubro || 'Sin rubro').trim();
+    const tipo = tipoDe(f.subrubro, f.rubro);
+    if (tipo === 'afuera') continue;
+    const rubro = tipo ? NOMBRE_TIPO[tipo] : (f.rubro || 'Sin rubro').trim();
     const precio = m / u;
+    const { comensales, sugerido } = comensalesDe({ cargados: f.comensales, tipo, precio: Number(f.precio_lista) || precio, precioPrincipal });
     const p = { articleId: Number(f.article_id), nombre: f.nombre, subrubro: f.subrubro || null, unidades: Math.round(u),
-      precio, costo, deja: precio - costo, ingredientes: Array.isArray(f.ingredientes) ? f.ingredientes.slice(0, MAX_INGREDIENTES) : [] };
+      precio, costo, comensales, comensalesSugerido: sugerido, deja: (precio - costo) / comensales,
+      ingredientes: Array.isArray(f.ingredientes) ? f.ingredientes.slice(0, MAX_INGREDIENTES) : [] };
     if (!porRubro.has(rubro)) porRubro.set(rubro, []);
     porRubro.get(rubro).push(p);
   }
@@ -64,7 +108,7 @@ function clasificar(filas = []) {
     for (const p of platos) {
       const vende = p.unidades >= umbralUnidades; const deja = p.deja >= umbralDeja;
       p.cuadrante = vende ? (deja ? 'estrella' : 'no_gastar') : (deja ? 'empujar' : 'no_mostrar');
-      p.mueve = p.deja * p.unidades;
+      p.mueve = p.deja * p.comensales * p.unidades;
     }
     platos.sort((a, b) => b.mueve - a.mueve);
     rubros.push({ nombre, n: platos.length, unidades: ut, umbralUnidades, umbralDeja, platos });
@@ -81,6 +125,25 @@ function sinImportes(rubros) {
   }));
 }
 
+/** Precio de lista del plato principal del medio del negocio (para sugerir cuántos rinde una tabla). */
+async function precioPrincipalDe(biz, db = base()) {
+  const { rows } = await db.query(
+    `SELECT subrubro, categoria, precio::float8 AS precio FROM maxi_articles
+      WHERE business_id = $1 AND is_active IS NOT FALSE AND precio > 0 AND COALESCE(subrubro, '') <> ''`, [biz]);
+  const ps = rows.filter((r) => tipoDe(r.subrubro, r.categoria) === 'principal').map((r) => r.precio);
+  return ps.length ? medianaDe(ps) : 0;
+}
+
+/** Para la receta: cuántos comensales sugerir (o null) para un artículo. */
+async function comensalesSugeridoDe(biz, articleId, cargados, db = base()) {
+  if (Number(cargados) > 1) return null;
+  const { rows: [a] } = await db.query(
+    'SELECT subrubro, categoria, precio::float8 AS precio FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2', [biz, articleId]);
+  if (!a || tipoDe(a.subrubro, a.categoria) !== 'compartir') return null;
+  const r = comensalesDe({ cargados, tipo: 'compartir', precio: a.precio, precioPrincipal: await precioPrincipalDe(biz, db) });
+  return r.sugerido ? r.comensales : null;
+}
+
 async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   const biz = Number(businessId);
   const { rows } = await db.query(
@@ -89,7 +152,7 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
                  WHERE business_id = $1 AND day > current_date - $2::int
                  GROUP BY 1 HAVING sum(qty) > 0 AND sum(amount) > 0),
           hist AS (SELECT EXISTS (SELECT 1 FROM sales_daily_items WHERE business_id = $1 AND day <= current_date - $2::int) AS hay)
-     SELECT v.article_id, ma.nombre, ma.categoria AS rubro, ma.subrubro, v.u, v.m,
+     SELECT v.article_id, ma.nombre, ma.categoria AS rubro, ma.subrubro, v.u, v.m, r.comensales, ma.precio::float8 AS precio_lista,
             (r.costo_total / NULLIF(r.porciones, 0))::float8 AS costo,
             (SELECT array_agg(n ORDER BY o) FROM (
                SELECT DISTINCT ON (lower(nom)) nom AS n, ord AS o FROM (
@@ -101,7 +164,7 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
                 WHERE nom IS NOT NULL AND nom !~* '^[[:space:]]*guarnici[oó]n manual' ORDER BY lower(nom), ord) z) AS ingredientes
        FROM v
        JOIN maxi_articles ma ON ma.business_id = $1 AND ma.articulo_id = v.article_id
-       JOIN LATERAL (SELECT id, business_id, costo_total, porciones FROM recetas
+       JOIN LATERAL (SELECT id, business_id, costo_total, porciones, comensales FROM recetas
                       WHERE business_id = $1 AND article_id = v.article_id AND active
                         AND es_promo IS NOT TRUE AND servicio IS NULL AND costo_total > 0
                       ORDER BY id DESC LIMIT 1) r ON true
@@ -114,7 +177,8 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   const { rows: [tot] } = await db.query(
     `SELECT count(DISTINCT article_id)::int AS vendidos, (current_date - $2::int + 1)::text AS desde, current_date::text AS hasta
        FROM sales_daily_items WHERE business_id = $1 AND day > current_date - $2::int AND qty > 0`, [biz, DIAS]);
-  const rubros = clasificar(rows);
+  const precioPrincipal = await precioPrincipalDe(biz, db);
+  const rubros = clasificar(rows, { precioPrincipal });
   const conReceta = rubros.reduce((s, r) => s + r.n, 0);
   return {
     ok: true,
@@ -128,4 +192,4 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   };
 }
 
-module.exports = { queRecomendar, clasificar, sinImportes, DIAS, MIN_RUBRO, MIN_UNIDADES };
+module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES };

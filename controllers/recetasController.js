@@ -163,7 +163,11 @@ exports.getReceta = async (req, res, next) => {
     );
 
     const propuesta_abierta = await propuestaAbiertaDe(bizId, { articleId }).catch(() => null);
-    return res.json({ ok: true, receta: { ...receta, items }, propuesta_abierta });
+    // Para cuántos rinde (Diego 15/12/2026): si no está cargado y es un plato para compartir, el
+    // sugerido por precio. La receta lo muestra como sugerido hasta que alguien lo corrija.
+    const comensales_sugerido = await require('../services/queRecomendar')
+      .comensalesSugeridoDe(bizId, articleId, receta.comensales).catch(() => null);
+    return res.json({ ok: true, receta: { ...receta, items, comensales_sugerido }, propuesta_abierta });
   } catch (e) {
     console.error('[getReceta]', e);
     next(e);
