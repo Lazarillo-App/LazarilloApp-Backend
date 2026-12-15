@@ -8,6 +8,7 @@ const { authRequired }           = require('../middleware/authMiddleware');
 const { requireBusinessAccessParam } = require('../middleware/requireBusinessAccess');
 const blockStaffWrite = require('../middleware/blockStaffWrite');
 const { avisarAbm } = require('../services/notificationService');
+const { requireFuncion } = require('../middleware/requireFuncion');
 
 router.use(authRequired);
 router.param('businessId', requireBusinessAccessParam);
@@ -49,7 +50,8 @@ router.get('/:businessId/hoy', async (req, res, next) => {
 // GET /api/businesses/:businessId/que-recomendar
 // Estrategia de venta (Diego 15/12/2026): qué mostrar y ofrecer, para mozos y redes. El Staff ve
 // los cuadrantes y los ingredientes, sin precios, costos ni lo que deja cada plato.
-router.get('/:businessId/que-recomendar', async (req, res, next) => {
+// Sube oculta (regla del 04/12): solo super usuarios hasta que se habilite en Funciones por negocio.
+router.get('/:businessId/que-recomendar', requireFuncion('recomendar'), async (req, res, next) => {
   try {
     res.json(await require('../services/queRecomendar').queRecomendar(Number(req.params.businessId), { staff: req.businessRole === 'staff' }));
   } catch (e) { next(e); }
