@@ -45,6 +45,7 @@ router.post('/turnos', r(svc.guardarTurno));
 router.put('/turnos/:turnoId', r(svc.guardarTurno));
 router.delete('/turnos/:turnoId', r(svc.borrarTurno));
 router.get('/elaborados', r(svc.elaborados));
+router.get('/articulos', r(svc.articulos));
 // Calculadora de receta (por rinde o por un insumo, con peso en bruto por la merma): Tareas Operativas, 01/12/2026.
 router.get('/receta/:insumoId', r(svc.recetaCalculadora));
 router.get('/insumos', r(svc.buscarInsumos));

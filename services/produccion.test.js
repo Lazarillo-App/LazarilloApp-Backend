@@ -102,3 +102,30 @@ test('escalarPorIngrediente: hay 51 kg y la receta pide 55 para 3 tandas', () =>
   assert.equal(p.escalarPorIngrediente(1, 0, 5), null);
   assert.equal(p.escalarPorIngrediente(1, 5, 0), null);
 });
+
+test('copiarTareas omite tareas puntuales de evento por defecto y las incluye si se pide', () => {
+  const src = [
+    { fecha: '2026-12-14', titulo: 'Salsa fileto', es_evento: false },
+    { fecha: '2026-12-19', titulo: 'Pan Bao', articulo_id: 210, es_evento: true, evento_nombre: 'Evento sábado' },
+  ];
+  const sinEv = p.copiarTareas(src, '2026-12-14', '2026-12-21');
+  assert.equal(sinEv.length, 1);
+  assert.equal(sinEv[0].titulo, 'Salsa fileto');
+  assert.equal(sinEv[0].fecha, '2026-12-21');
+
+  const conEv = p.copiarTareas(src, '2026-12-14', '2026-12-21', { incluirEventos: true });
+  assert.equal(conEv.length, 2);
+  assert.equal(conEv[1].titulo, 'Pan Bao');
+  assert.equal(conEv[1].fecha, '2026-12-26');
+});
+
+test('resumirPanel agrupa artículos de evento por articulo_id sin mezclar con elaborados', () => {
+  const t = (o) => ({ estado: 'hecha', segundos: 1200, minutos_estimados: 20, tandas: 10, rinde_esperado: 10, rinde_real: 10, cambios: null, ...o });
+  const r = p.resumirPanel([
+    t({ responsable_user_id: 1, responsable: 'Ana', insumo_id: null, articulo_id: -5, titulo: 'Pan Bao', es_evento: true }),
+    t({ responsable_user_id: 1, responsable: 'Ana', insumo_id: 5, titulo: 'Pan Bao', es_evento: false }),
+  ]);
+  assert.equal(r.elaborados.length, 2);
+  assert.ok(r.elaborados.some((e) => e.articulo_id === -5 && e.insumo_id === null));
+  assert.ok(r.elaborados.some((e) => e.insumo_id === 5 && e.articulo_id === null));
+});

@@ -71,10 +71,13 @@ function escalarItems(items, tandas) {
     orden: it.orden ?? i,
   }));
 }
-/** Copia de una semana a otra: cada tarea mantiene el día de la semana. */
-function copiarTareas(tareas, desdeLunes, haciaLunes) {
+/** Copia de una semana a otra: cada tarea mantiene el día de la semana.
+ *  Por defecto omite tareas marcadas como evento puntual (`es_evento = true`). */
+function copiarTareas(tareas, desdeLunes, haciaLunes, { incluirEventos = false } = {}) {
   const delta = Math.round((new Date(`${haciaLunes}T12:00:00Z`) - new Date(`${desdeLunes}T12:00:00Z`)) / 86400000);
-  return tareas.map((t) => ({ ...t, fecha: sumarDias(String(t.fecha).slice(0, 10), delta) }));
+  return tareas
+    .filter((t) => incluirEventos || !t.es_evento)
+    .map((t) => ({ ...t, fecha: sumarDias(String(t.fecha).slice(0, 10), delta) }));
 }
 
 // ── Contexto de quien pide ───────────────────────────────────────────────────────────────────
@@ -251,6 +254,35 @@ async function elaborados(req) {
     ingredientes: r.ingredientes, tandas_semana: num(r.tandas_semana), minutos_reales_tanda: num(r.minutos_reales_tanda), dias_vida: r.dias_vida ?? null,
   }));
 }
+// ── Artículos con receta que se pueden programar (ej. eventos / producciones puntuales) ──────
+async function articulos(req) {
+  const c = await contextoDe(req);
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (r.article_id)
+            r.article_id AS articulo_id,
+            COALESCE(NULLIF(ma.nombre, ''), NULLIF(r.nombre, ''), 'Artículo #' || r.article_id) AS nombre,
+            COALESCE(NULLIF(ma.subrubro, ''), NULLIF(ma.categoria, '')) AS rubro,
+            COALESCE(r.porciones, 1) AS porciones,
+            COALESCE(r.rendimiento_unidad, 'porcion') AS unidad,
+            (SELECT COUNT(*) FROM receta_items ri WHERE ri.receta_id = r.id)::int AS ingredientes
+       FROM recetas r
+       LEFT JOIN maxi_articles ma ON ma.business_id = r.business_id AND ma.articulo_id = r.article_id
+      WHERE r.business_id = $1 AND r.article_id IS NOT NULL AND r.active = TRUE
+        AND EXISTS (SELECT 1 FROM receta_items ri WHERE ri.receta_id = r.id)
+      ORDER BY r.article_id, r.id DESC`,
+    [c.bizId]
+  );
+  return rows
+    .map((r) => ({
+      articulo_id: Number(r.articulo_id),
+      nombre: r.nombre,
+      rubro: r.rubro || null,
+      rinde_tanda: num(r.porciones) || 1,
+      unidad: r.unidad || 'porcion',
+      ingredientes: r.ingredientes,
+    }))
+    .sort((a, b) => (a.rubro || 'zzz').localeCompare(b.rubro || 'zzz', 'es') || a.nombre.localeCompare(b.nombre, 'es'));
+}
 async function guardarElaborado(req) {
   const c = await contextoDe(req); exigir(c.planifica);
   const b = req.body || {};
@@ -287,7 +319,10 @@ const SELECT_TAREA = `
 
 function formatoTarea(t, ahora = new Date()) {
   return {
-    id: Number(t.id), tipo: t.tipo, insumo_id: t.insumo_id ? Number(t.insumo_id) : null, titulo: t.titulo,
+    id: Number(t.id), tipo: t.tipo, insumo_id: t.insumo_id ? Number(t.insumo_id) : null,
+    articulo_id: t.articulo_id != null ? Number(t.articulo_id) : null,
+    es_evento: !!t.es_evento, evento_nombre: t.evento_nombre || null,
+    titulo: t.titulo,
     fecha: String(t.fecha instanceof Date ? t.fecha.toISOString() : t.fecha).slice(0, 10),
     turno_id: t.turno_id, turno: t.turno, tandas: num(t.tandas), rinde_esperado: num(t.rinde_esperado), unidad: t.unidad,
     responsable_user_id: t.responsable_user_id ? Number(t.responsable_user_id) : null, responsable: t.responsable,
@@ -326,22 +361,26 @@ async function listarTareas(req) {
   return { desde, hasta, tareas: rows.filter((t) => staffVe(c, t)).map((t) => formatoTarea(t, ahora)) };
 }
 
-/** Arma los valores de una tarea a partir del pedido + el elaborado (rinde, estimado, sugeridos). */
+/** Arma los valores de una tarea a partir del pedido + el elaborado o artículo con receta. */
 async function armarTarea(c, b) {
   const fecha = fechaISO(b.fecha);
   if (!fecha) fallar(400, 'fecha_invalida');
-  const tipo = b.tipo === 'mise_en_place' ? 'mise_en_place' : b.insumo_id ? 'produccion' : 'otra';
+  const artRaw = b.articulo_id != null && b.articulo_id !== '' ? Number(b.articulo_id) : null;
+  const articuloId = Number.isInteger(artRaw) && artRaw !== 0 ? artRaw : null;
+  const insRaw = !articuloId && b.insumo_id != null && b.insumo_id !== '' ? Number(b.insumo_id) : null;
+  const insumoId = Number.isInteger(insRaw) && insRaw > 0 ? insRaw : null;
+  const tipo = b.tipo === 'mise_en_place' ? 'mise_en_place' : (insumoId || articuloId) ? 'produccion' : 'otra';
   let titulo = String(b.titulo || '').trim().slice(0, 120);
   let rinde = null, unidad = null, minutos = num(b.minutos_estimados), plaza = Number(b.plaza_id) || null, resp = Number(b.responsable_user_id) || null;
   const tandas = tipo === 'produccion' ? tandasValidas(b.tandas ?? 1) : 1;
-  if (tipo === 'produccion') {
+  if (tipo === 'produccion' && insumoId) {
     if (!tandas) fallar(400, 'tandas_invalidas');
     const { rows } = await pool.query(
       `SELECT COALESCE(i.nombre, r.nombre) AS nombre, r.porciones, COALESCE(r.rendimiento_unidad, 'porcion') AS unidad,
               pe.minutos_tanda, pe.plaza_id, pe.responsable_user_id
          FROM recetas r LEFT JOIN insumos i ON i.id = r.insumo_id
          LEFT JOIN produccion_elaborados pe ON pe.business_id = r.business_id AND pe.insumo_id = r.insumo_id
-        WHERE r.business_id = $1 AND r.insumo_id = $2 AND r.active = TRUE LIMIT 1`, [c.bizId, Number(b.insumo_id)]);
+        WHERE r.business_id = $1 AND r.insumo_id = $2 AND r.active = TRUE LIMIT 1`, [c.bizId, insumoId]);
     const e = rows[0];
     if (!e) fallar(400, 'elaborado_sin_receta');
     titulo = titulo || e.nombre;
@@ -350,7 +389,25 @@ async function armarTarea(c, b) {
     if (minutos == null && num(e.minutos_tanda) != null) minutos = redondear(num(e.minutos_tanda) * tandas, 1);
     if (!('plaza_id' in b)) plaza = e.plaza_id || null;
     if (!('responsable_user_id' in b)) resp = e.responsable_user_id ? Number(e.responsable_user_id) : null;
+  } else if (tipo === 'produccion' && articuloId != null) {
+    if (!tandas) fallar(400, 'tandas_invalidas');
+    const { rows } = await pool.query(
+      `SELECT COALESCE(NULLIF(ma.nombre, ''), NULLIF(r.nombre, ''), 'Artículo #' || r.article_id) AS nombre,
+              COALESCE(r.porciones, 1) AS porciones, COALESCE(r.rendimiento_unidad, 'porcion') AS unidad
+         FROM recetas r
+         LEFT JOIN maxi_articles ma ON ma.business_id = r.business_id AND ma.articulo_id = r.article_id
+        WHERE r.business_id = $1 AND r.article_id = $2 AND r.active = TRUE
+        ORDER BY r.id DESC LIMIT 1`, [c.bizId, articuloId]);
+    const a = rows[0];
+    if (!a) fallar(400, 'articulo_sin_receta', 'Ese artículo no tiene receta cargada');
+    titulo = titulo || a.nombre;
+    rinde = redondear((num(a.porciones) || 1) * tandas, 3);
+    unidad = a.unidad;
   }
+  const eventoNombre = String(b.evento_nombre || '').trim().slice(0, 80) || null;
+  // Un artículo programado en Producción queda marcado como evento/puntual por defecto
+  // (salvo que explícitamente manden es_evento: false), para no repetirse solo la semana siguiente.
+  const esEvento = b.es_evento !== undefined ? !!b.es_evento : (articuloId != null || !!eventoNombre);
   let sector = null;
   if (plaza) {
     const { rows } = await pool.query(`SELECT sector_id, nombre FROM plazas WHERE id = $1 AND business_id = $2 AND deleted_at IS NULL`, [plaza, c.bizId]);
@@ -358,18 +415,20 @@ async function armarTarea(c, b) {
   }
   if (tipo === 'mise_en_place' && !plaza) fallar(400, 'plaza_requerida', 'Elegí la plaza');
   if (!titulo) fallar(400, 'titulo_requerido');
-  return { tipo, insumo_id: tipo === 'produccion' ? Number(b.insumo_id) : null, titulo, fecha, turno_id: Number(b.turno_id) || null,
+  return { tipo, insumo_id: tipo === 'produccion' ? insumoId : null, articulo_id: tipo === 'produccion' ? articuloId : null,
+    es_evento: esEvento, evento_nombre: esEvento ? eventoNombre : null,
+    titulo, fecha, turno_id: Number(b.turno_id) || null,
     tandas, rinde_esperado: rinde, unidad, responsable_user_id: resp, plaza_id: plaza, sector_id: sector, minutos_estimados: minutos };
 }
 
 async function insertarTarea(client, c, v) {
   const { rows } = await client.query(
-    `INSERT INTO produccion_tareas (business_id, tipo, insumo_id, titulo, fecha, turno_id, tandas, rinde_esperado, unidad,
+    `INSERT INTO produccion_tareas (business_id, tipo, insumo_id, articulo_id, es_evento, evento_nombre, titulo, fecha, turno_id, tandas, rinde_esperado, unidad,
        responsable_user_id, plaza_id, sector_id, minutos_estimados, creada_por, branch_id, orden)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::bigint,
-       (SELECT COALESCE(MAX(orden), -1) + 1 FROM produccion_tareas WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $15::bigint AND fecha = $5))
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::bigint,
+       (SELECT COALESCE(MAX(orden), -1) + 1 FROM produccion_tareas WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $18::bigint AND fecha = $8))
      RETURNING id`,
-    [c.bizId, v.tipo, v.insumo_id, v.titulo, v.fecha, v.turno_id, v.tandas, v.rinde_esperado, v.unidad,
+    [c.bizId, v.tipo, v.insumo_id, v.articulo_id ?? null, !!v.es_evento, v.evento_nombre || null, v.titulo, v.fecha, v.turno_id, v.tandas, v.rinde_esperado, v.unidad,
       v.responsable_user_id, v.plaza_id, v.sector_id, v.minutos_estimados, c.uid, c.suc]);
   return Number(rows[0].id);
 }
@@ -436,6 +495,15 @@ async function editarTarea(req) {
   if ('turno_id' in b) poner('turno_id', Number(b.turno_id) || null);
   if ('orden' in b) poner('orden', Number(b.orden) || 0);
   if ('titulo' in b && t.tipo === 'otra') { const s = String(b.titulo || '').trim().slice(0, 120); if (!s) fallar(400, 'titulo_requerido'); poner('titulo', s); }
+  if ('es_evento' in b) {
+    poner('es_evento', !!b.es_evento);
+    if (!b.es_evento && !('evento_nombre' in b)) poner('evento_nombre', null);
+  }
+  if ('evento_nombre' in b) {
+    const ev = String(b.evento_nombre || '').trim().slice(0, 80) || null;
+    poner('evento_nombre', ev);
+    if (ev && !('es_evento' in b)) poner('es_evento', true);
+  }
   if ('minutos_estimados' in b) poner('minutos_estimados', num(b.minutos_estimados));
   if ('tandas' in b && t.tipo === 'produccion') {
     if (t.estado !== 'pendiente') fallar(409, 'ya_iniciada', 'La tarea ya empezó: no se cambian las tandas');
@@ -510,17 +578,21 @@ async function copiarSemana(req) {
   const { rows: ya } = await pool.query(
     `SELECT COUNT(*)::int AS n FROM produccion_tareas WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $4::bigint AND deleted_at IS NULL AND fecha BETWEEN $2 AND $3`, [c.bizId, hL, sumarDias(hL, 6), c.suc]);
   if (ya[0].n && !req.body?.sumar) fallar(409, 'semana_con_tareas', `La semana destino ya tiene ${ya[0].n} tareas`);
+  const incluirEventos = !!req.body?.incluir_eventos;
   const { rows } = await pool.query(
     `SELECT * FROM produccion_tareas WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $4::bigint AND deleted_at IS NULL AND estado <> 'cancelada' AND fecha BETWEEN $2 AND $3 ORDER BY fecha, orden, id`,
     [c.bizId, dL, sumarDias(dL, 6), c.suc]);
   if (!rows.length) fallar(404, 'semana_vacia', 'La semana de origen no tiene tareas');
-  const nuevas = copiarTareas(rows, dL, hL);
+  const nuevas = copiarTareas(rows, dL, hL, { incluirEventos });
+  const omitidasEventos = rows.length - nuevas.length;
+  if (!nuevas.length) fallar(404, 'solo_eventos', 'La semana de origen solo tenía tareas puntuales de evento');
   const client = await pool.connect();
   const porPersona = new Map();
   try {
     await client.query('BEGIN');
     for (const t of nuevas) {
-      const v = { tipo: t.tipo, insumo_id: t.insumo_id, titulo: t.titulo, fecha: t.fecha, turno_id: t.turno_id, tandas: t.tandas,
+      const v = { tipo: t.tipo, insumo_id: t.insumo_id, articulo_id: t.articulo_id ?? null, es_evento: !!t.es_evento, evento_nombre: t.evento_nombre || null,
+        titulo: t.titulo, fecha: t.fecha, turno_id: t.turno_id, tandas: t.tandas,
         rinde_esperado: t.rinde_esperado, unidad: t.unidad, responsable_user_id: t.responsable_user_id, plaza_id: t.plaza_id,
         sector_id: t.sector_id, minutos_estimados: t.minutos_estimados };
       const id = await insertarTarea(client, c, v);
@@ -532,8 +604,8 @@ async function copiarSemana(req) {
   avisarAsignadas(c.bizId, c.uid, porPersona);
   avisarAbm(req, { businessId: c.bizId, type: 'produccion_tarea',
     title: `Producción programada: ${nuevas.length} ${nuevas.length === 1 ? 'tarea' : 'tareas'}, semana del ${diaMes(hL)}`,
-    metadata: { copiadas: nuevas.length, desde: hL, hasta: sumarDias(hL, 6) } });
-  return { copiadas: nuevas.length, desde: hL, hasta: sumarDias(hL, 6) };
+    metadata: { copiadas: nuevas.length, omitidas_eventos: omitidasEventos, desde: hL, hasta: sumarDias(hL, 6) } });
+  return { copiadas: nuevas.length, omitidas_eventos: omitidasEventos, desde: hL, hasta: sumarDias(hL, 6) };
 }
 
 // ── Detalle y ejecución ──────────────────────────────────────────────────────────────────────
@@ -578,6 +650,21 @@ async function itemsReceta(bizId, insumoId) {
       ORDER BY ri.orden NULLS LAST, ri.id`, [bizId, insumoId]);
   return rows;
 }
+async function itemsRecetaArticulo(bizId, articuloId) {
+  const { rows } = await pool.query(
+    `SELECT ri.id, ri.insumo_id, COALESCE(i.nombre, ma.nombre, ri.nombre_insumo_maxi, '(sin nombre)') AS nombre, ri.cantidad, ri.unidad, ri.orden
+       FROM (SELECT id, business_id FROM recetas WHERE business_id = $1 AND article_id = $2 AND active = TRUE ORDER BY id DESC LIMIT 1) r
+       JOIN receta_items ri ON ri.receta_id = r.id
+       LEFT JOIN insumos i ON i.id = ri.insumo_id
+       LEFT JOIN maxi_articles ma ON ma.business_id = r.business_id AND ma.articulo_id = ri.article_ref_id
+      ORDER BY ri.orden NULLS LAST, ri.id`, [bizId, articuloId]);
+  return rows;
+}
+async function itemsRecetaDeTarea(bizId, t) {
+  if (t.insumo_id) return itemsReceta(bizId, t.insumo_id);
+  if (t.articulo_id != null) return itemsRecetaArticulo(bizId, t.articulo_id);
+  return [];
+}
 /** Plantilla de mise en place de una plaza (como si fuera una receta de 1 tanda). */
 async function itemsMise(bizId, plazaId) {
   if (!plazaId) return [];
@@ -596,6 +683,12 @@ async function pasosReceta(bizId, insumoId) {
        FROM recetas r WHERE r.business_id = $1 AND r.insumo_id = $2 AND r.active = TRUE LIMIT 1`, [bizId, insumoId]);
   return rows[0] || null;
 }
+async function pasosRecetaArticulo(bizId, articuloId) {
+  const { rows } = await pool.query(
+    `SELECT r.pasos, r.foto, r.fotos, r.notas, r.almacenamiento_heladera, r.almacenamiento_freezer
+       FROM recetas r WHERE r.business_id = $1 AND r.article_id = $2 AND r.active = TRUE ORDER BY r.id DESC LIMIT 1`, [bizId, articuloId]);
+  return rows[0] || null;
+}
 
 async function detalle(req) {
   const c = await contextoDe(req);
@@ -603,9 +696,9 @@ async function detalle(req) {
   const t = await cargarTarea(Number(req.params.id), c.bizId);
   if (!t || !staffVe(c, t)) fallar(404, 'tarea_no_encontrada');
   let insumos;
-  if (t.estado === 'pendiente' && t.insumo_id) {
+  if (t.estado === 'pendiente' && (t.insumo_id || t.articulo_id != null)) {
     // Todavía no empezó: la receta de hoy escalada (se fija al iniciar).
-    insumos = escalarItems(await itemsReceta(c.bizId, t.insumo_id), t.tandas).map((x) => ({ ...x, id: null, usado: false }));
+    insumos = escalarItems(await itemsRecetaDeTarea(c.bizId, t), t.tandas).map((x) => ({ ...x, id: null, usado: false }));
   } else if (t.estado === 'pendiente' && t.tipo === 'mise_en_place') {
     insumos = (await itemsMise(c.bizId, t.plaza_id)).map((x) => ({ ...x, id: null, usado: false }));
   } else {
@@ -616,12 +709,20 @@ async function detalle(req) {
     `SELECT e.id, e.tipo, e.texto, e.metadata, e.created_at, e.user_id,
             COALESCE(NULLIF(u.display_name, ''), NULLIF(u.name, ''), split_part(u.email, '@', 1)) AS autor
        FROM produccion_eventos e LEFT JOIN app_users u ON u.id = e.user_id WHERE e.tarea_id = $1 ORDER BY e.created_at, e.id`, [t.id]);
-  const receta = t.insumo_id ? await pasosReceta(c.bizId, t.insumo_id) : null;
+  const receta = t.insumo_id
+    ? await pasosReceta(c.bizId, t.insumo_id)
+    : t.articulo_id != null
+      ? await pasosRecetaArticulo(c.bizId, t.articulo_id)
+      : null;
   let etiqueta = null;
-  if (t.insumo_id) {
-    const { rows: pe } = await pool.query(`SELECT dias_vida FROM produccion_elaborados WHERE business_id = $1 AND insumo_id = $2`, [c.bizId, t.insumo_id]);
+  if (t.insumo_id || t.articulo_id != null) {
+    let diasVida = null;
+    if (t.insumo_id) {
+      const { rows: pe } = await pool.query(`SELECT dias_vida FROM produccion_elaborados WHERE business_id = $1 AND insumo_id = $2`, [c.bizId, t.insumo_id]);
+      diasVida = pe[0]?.dias_vida ?? null;
+    }
     etiqueta = {
-      lote: loteDe(t), dias_vida: pe[0]?.dias_vida ?? null,
+      lote: loteDe(t), dias_vida: diasVida,
       heladera: receta?.almacenamiento_heladera || null, freezer: receta?.almacenamiento_freezer || null,
     };
   }
@@ -828,8 +929,10 @@ async function accion(req) {
       if (!['pendiente', 'pausada'].includes(t.estado)) fallar(409, 'estado_invalido');
       if (t.estado === 'pendiente') {
         // Se fija la receta escalada: lo que se use desde acá queda en la tarea.
-        if (t.insumo_id || t.tipo === 'mise_en_place') {
-          const items = t.insumo_id ? escalarItems(await itemsReceta(c.bizId, t.insumo_id), t.tandas) : await itemsMise(c.bizId, t.plaza_id);
+        if (t.insumo_id || t.articulo_id != null || t.tipo === 'mise_en_place') {
+          const items = (t.insumo_id || t.articulo_id != null)
+            ? escalarItems(await itemsRecetaDeTarea(c.bizId, t), t.tandas)
+            : await itemsMise(c.bizId, t.plaza_id);
           for (const it of items) {
             await client.query(
               `INSERT INTO produccion_tarea_insumos (tarea_id, receta_item_id, insumo_id, nombre, cantidad, unidad, orden) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -895,7 +998,7 @@ async function escalar(req) {
   const hay = num(b.cantidad);
   let item;
   if (tv.estado === 'pendiente') {
-    item = escalarItems(await itemsReceta(c.bizId, tv.insumo_id), tv.tandas).find((x) => Number(x.receta_item_id) === Number(b.receta_item_id));
+    item = escalarItems(await itemsRecetaDeTarea(c.bizId, tv), tv.tandas).find((x) => Number(x.receta_item_id) === Number(b.receta_item_id));
   } else {
     const { rows } = await pool.query(`SELECT * FROM produccion_tarea_insumos WHERE id = $1 AND tarea_id = $2 AND NOT agregado`, [Number(b.item_id), id]);
     item = rows[0] ? { ...rows[0], cantidad: num(rows[0].cantidad) } : null;
@@ -1143,8 +1246,8 @@ function resumirPanel(tareas) {
     const kp = t.responsable_user_id || 0;
     if (!personas.has(kp)) personas.set(kp, { user_id: t.responsable_user_id, nombre: t.responsable || 'Sin responsable', ...vacio() });
     sumar(personas.get(kp), t);
-    const ke = t.insumo_id ? `i${t.insumo_id}` : `t${t.titulo}`;
-    if (!elab.has(ke)) elab.set(ke, { insumo_id: t.insumo_id, titulo: t.titulo, unidad: t.unidad, tandas: 0, rinde_esperado: 0, rinde_real: 0, ...vacio() });
+    const ke = t.insumo_id ? `i${t.insumo_id}` : t.articulo_id != null ? `a${t.articulo_id}` : `t${t.titulo}`;
+    if (!elab.has(ke)) elab.set(ke, { insumo_id: t.insumo_id, articulo_id: t.articulo_id ?? null, titulo: t.titulo, unidad: t.unidad, tandas: 0, rinde_esperado: 0, rinde_real: 0, ...vacio() });
     const e = sumar(elab.get(ke), t);
     if (t.estado === 'hecha') { e.tandas += t.tandas || 0; e.rinde_esperado += t.rinde_esperado || 0; e.rinde_real += t.rinde_real || 0; }
   }
@@ -1158,7 +1261,7 @@ function resumirPanel(tareas) {
 
 module.exports = {
   recetaCalculadora,
-  ErrorProduccion, contexto, asignarAreas, escalar, guardarTurno, borrarTurno, elaborados, guardarElaborado,
+  ErrorProduccion, contexto, asignarAreas, escalar, guardarTurno, borrarTurno, elaborados, articulos, guardarElaborado,
   listarTareas, crearTareas, editarTarea, borrarTarea, copiarSemana, detalle, accion, marcharTarea,
   editarInsumo, agregarInsumo, decidir, nota, cambiosPendientes, panel, buscarInsumos,
   _ctx: { contextoDe, fallar, exigir, fechaISO, sumarDias, lunesDe, bizInsumos, avisarCadenaSinEsperar },
