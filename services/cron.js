@@ -346,8 +346,8 @@ function startServiciosCron() {
 }
 
 /**
- * Cierres mensuales (Diego 15/12/2026, #229): del día 1 al 10 graba cada día el cierre del mes
- * anterior (food cost, teórico, personal) — services/cierresMensuales.js. Después queda fijo.
+ * Cierres mensuales (Diego 15/12/2026, #229): todos los días re-graba el cierre del mes anterior
+ * (food cost, teórico, personal) — services/cierresMensuales.js. Al cambiar el mes queda fijo.
  * - CIERRES_CRON=1 / 0 → fuerza encenderlo / apagarlo. Sin la variable, corre donde corre la
  *   ingesta de gestion (un solo servicio: testing y producción comparten la base).
  * - CRON_CIERRES_SCHEDULE → default "40 7 * * *" (después de las ingestas de la madrugada).

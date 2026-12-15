@@ -12,15 +12,14 @@
 //     personal es el rubro 3 («Gastos en personal», RUBRO_GASTOS_EN_PERSONAL_CODIGO).
 //
 // El teórico usa el costo de receta del momento del cierre: por eso se graba enseguida y es el único
-// número que no se puede reconstruir después. Los compras/ventas llegan tarde a veces (facturas que se
-// cargan días después), así que el cierre se vuelve a tomar todos los días hasta el día DIAS_REVISION
-// del mes siguiente y después queda fijo. El relleno hacia atrás (origen 'relleno') guarda Balance y
+// número que no se puede reconstruir después. Las compras y sobre todo los sueldos llegan tarde (el
+// 15/12 noviembre tenía cargado solo una parte del personal), así que el cierre se vuelve a tomar todos
+// los días durante TODO el mes siguiente y después queda fijo. El relleno hacia atrás (origen 'relleno') guarda Balance y
 // food cost por compras, sin teórico: con el costo de hoy daría un número que nunca existió.
 'use strict';
 
 const pool = require('../config/db');
 
-const DIAS_REVISION = 10;
 
 // ───────────────────────── espejo de KpiFoodCost.jsx (lógica pura) ─────────────────────────
 // Si cambia allá, cambia acá: src/componentes/KpiFoodCost.jsx (resolver, itemsDe, foodCost, foodCostTeorico).
@@ -290,13 +289,11 @@ async function cerrarNegocio(business, mes, { origen = 'cierre', cat = null } = 
 }
 
 /**
- * Corrida diaria: hasta el día DIAS_REVISION re-toma el cierre del mes anterior (para que entren las
- * facturas que llegan tarde); después ya no lo toca. Un negocio que falla no frena a los demás.
+ * Corrida diaria: re-toma el cierre del mes anterior (para que entren facturas y sueldos que llegan
+ * tarde). Al pasar al mes siguiente ese cierre ya no se toca más. Un negocio que falla no frena a los demás.
  */
 async function corridaDiaria() {
-  const hoy = hoyAR();
-  if (hoy.getUTCDate() > DIAS_REVISION) return { salteado: true };
-  const mes = mesAnterior(hoy);
+  const mes = mesAnterior(hoyAR());
   let ok = 0, fallas = 0;
   for (const b of await negociosActivos()) {
     try { await cerrarNegocio(b, mes); ok++; }
@@ -340,4 +337,4 @@ async function listar({ businessId, sucursal = 'todas', limite = 36 }) {
   return rows;
 }
 
-module.exports = { mesAnterior, negociosActivos, calcularCierre, cerrarNegocio, corridaDiaria, rellenar, listar, DIAS_REVISION, _espejo: { resolver, itemsDe, foodCost, foodCostTeorico } };
+module.exports = { mesAnterior, negociosActivos, calcularCierre, cerrarNegocio, corridaDiaria, rellenar, listar, _espejo: { resolver, itemsDe, foodCost, foodCostTeorico } };
