@@ -59,6 +59,14 @@ async function equivalencias(orgId, insumoIds = null) {
 }
 const SIN_EQUIV = { no: new Set(), si: new Set() };
 
+// Datos de contacto del proveedor (Diego 15/12/2026: «cuando ponés el proveedor donde se compra más barato,
+// sus datos de contacto: teléfono, mail o ambos, lo que haya»). null si no hay ninguno.
+function contactoDe(p) {
+  const limpio = (v) => (v == null ? null : String(v).trim() || null);
+  const c = { nombre: limpio(p.contacto), telefono: limpio(p.telefono), celular: limpio(p.celular), email: limpio(p.email), localidad: limpio(p.localidad) };
+  return c.telefono || c.celular || c.email ? c : null;
+}
+
 const DIAS_HISTORIA = 400;
 const BASE_PROVEEDOR_PANEL = 9000000000;
 
@@ -342,13 +350,20 @@ async function ficha(req) {
     return k >= BASE_PROVEEDOR_PANEL ? `L${k - BASE_PROVEEDOR_PANEL}` : String(k);
   }))];
   const nombres = new Map();
+  const contactos = new Map();
   if (codigos.length) {
     const { rows: pv } = await pool.query(
-      `SELECT codigo::text AS codigo, nombre FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = ANY($2::text[])`,
+      `SELECT codigo::text AS codigo, nombre, contacto, telefono, celular, email, localidad
+         FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = ANY($2::text[])`,
       [ctx.negocios[0].organization_id, codigos]
     );
-    for (const p of pv) nombres.set(p.codigo, p.nombre);
+    for (const p of pv) { nombres.set(p.codigo, p.nombre); contactos.set(p.codigo, contactoDe(p)); }
   }
+  const contactoProveedorDe = (v) => {
+    if (v == null) return null;
+    const k = Number(v);
+    return contactos.get(k >= BASE_PROVEEDOR_PANEL ? `L${k - BASE_PROVEEDOR_PANEL}` : String(k)) || null;
+  };
   const proveedorDe = (v) => {
     if (v == null) return null;
     const k = Number(v);
@@ -371,7 +386,7 @@ async function ficha(req) {
       id: Number(b.id), nombre: b.name, actual: Number(b.id) === ctx.activoId,
       ultima: ult ? {
         fecha: ult.fecha, precio: Number(ult.unit) * f, cantidad: Number(ult.cantidad) / f,
-        importe: Number(ult.importe), proveedor: proveedorDe(ult.proveedor_id),
+        importe: Number(ult.importe), proveedor: proveedorDe(ult.proveedor_id), contacto: contactoProveedorDe(ult.proveedor_id),
         ...netoIva(ult, f), letra: letraDe(ult.comprobante),
       } : null,
       // Precio de cada mes = lo pagado ÷ lo comprado (ponderado), los últimos 12 meses.
@@ -579,10 +594,13 @@ async function otrosClientes(ctx, insumo) {
     if (!m || !m.completo) continue;
     const r = m.ins;
     let proveedor = null;
+    let contacto = null;
     if (r.proveedor_id != null && Number(r.proveedor_id) < 9e9) {
       const { rows: pv } = await pool.query(
-        'SELECT nombre FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = $2 LIMIT 1', [org, String(r.proveedor_id)]);
+        'SELECT nombre, contacto, telefono, celular, email, localidad FROM gestion_proveedores WHERE organization_id = $1 AND codigo::text = $2 LIMIT 1',
+        [org, String(r.proveedor_id)]);
       proveedor = pv[0]?.nombre || null;
+      contacto = pv[0] ? contactoDe(pv[0]) : null;
     }
     // Sus últimas compras (Diego 14/12/2026: «¿cómo sé si el precio fue de una compra mal cargada o una
     // eventual?»): las 8 últimas de 120 días, en la unidad del insumo propio y sin impuestos.
@@ -599,7 +617,7 @@ async function otrosClientes(ctx, insumo) {
       [org, codigos])).rows.map((x) => [x.codigo, x.nombre]) : []);
     // Precio por la unidad base del insumo propio (kg contra kg, aunque el otro cargue en gramos).
     out.push({
-      negocio: r.negocio, insumo: r.nombre, insumoId: Number(r.id), orgId: org, elegido: forzado.has(org), fecha: r.fecha, proveedor,
+      negocio: r.negocio, insumo: r.nombre, insumoId: Number(r.id), orgId: org, elegido: forzado.has(org), fecha: r.fecha, proveedor, contacto,
       unitNeto: Number(r.neto) / r.factorU, unitIva: Number(r.con_iva) / r.factorU,
       compras: suyas.map((c) => ({
         fecha: c.fecha, cantidad: Number(c.cantidad) * r.factorU, unitNeto: Number(c.neto) / r.factorU, unitIva: Number(c.con_iva) / r.factorU,
