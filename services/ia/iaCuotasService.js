@@ -139,6 +139,15 @@ function previewKeyServidor() {
   return k || null;
 }
 
+function previewHabilitadoParaFuncion(funcion) {
+  if (!previewKeyServidor()) return false;
+  if (funcion === 'mejorar_imagen') {
+    const v = String(process.env.GEMINI_PREVIEW_IMAGENES || '').trim().toLowerCase();
+    return v === 'true' || v === '1' || v === 'yes';
+  }
+  return true;
+}
+
 function normalizarBranchId(branchId) {
   if (branchId === null || branchId === undefined || branchId === '' || branchId === 'principal' || Number(branchId) === 0) {
     return null;
@@ -386,7 +395,7 @@ async function verificarDisponibilidad({ businessId, branchId = null, funcion, d
     usoHoyNegocio: { tokens: tokNeg, llamadasFuncion: llamFuncNeg },
     usoHoySucursal: { tokens: tokSuc, llamadasFuncion: llamFuncSuc },
     previewsUsadosFuncion: Number(prevRes.rows[0]?.n || 0),
-    hayPreviewKey: Boolean(previewKey),
+    hayPreviewKey: previewHabilitadoParaFuncion(funcion),
   });
 
   if (!decision.permitido) return decision;
@@ -513,7 +522,8 @@ async function obtenerEstado(businessId, { branchId = null, incluirAdmin = false
     const f = FUNCIONES[key];
     const tope = Number(ctx.efectiva[f.campoTope] ?? 0);
     const usadasHoy = hoyPorFuncion[key] || 0;
-    const prevRest = hayPreview ? Math.max(0, PREVIEW_LIMITE_POR_FUNCION - (prevUsadas[key] || 0)) : 0;
+    const prevFunc = previewHabilitadoParaFuncion(key);
+    const prevRest = prevFunc ? Math.max(0, PREVIEW_LIMITE_POR_FUNCION - (prevUsadas[key] || 0)) : 0;
     funcionesResumen[key] = {
       id: f.id,
       nombre: f.nombre,
@@ -521,6 +531,7 @@ async function obtenerEstado(businessId, { branchId = null, incluirAdmin = false
       usadas_hoy: usadasHoy,
       tope_dia: tope,
       restantes_hoy: ctx.efectiva.tieneClavePropia ? Math.max(0, tope - usadasHoy) : prevRest,
+      preview_disponible: prevFunc && prevRest > 0,
       preview_usadas: prevUsadas[key] || 0,
       preview_limite: PREVIEW_LIMITE_POR_FUNCION,
       preview_restantes: prevRest,
@@ -545,7 +556,7 @@ async function obtenerEstado(businessId, { branchId = null, incluirAdmin = false
   const [branchesRes, limSucRes, usoMesRes, usoOrgMesRes] = await Promise.all([
     db.query(
       `SELECT id, name FROM app_branches
-        WHERE business_id = $1 AND COALESCE(is_active, true) = true
+        WHERE business_id = $1 AND COALESCE((props->>'is_main')::boolean, false) = false
         ORDER BY lower(name)`,
       [ctx.biz.id]
     ),
