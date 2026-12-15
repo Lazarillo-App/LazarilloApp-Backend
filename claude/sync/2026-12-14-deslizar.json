@@ -1,0 +1,25 @@
+[
+ {
+  "clave": "2026-12-14-manual-deslizar",
+  "tipo": "manual_seccion",
+  "capitulo": "articulos",
+  "seccion": "la-tabla",
+  "buscar": "tocando un artículo se abre su receta.",
+  "reemplazar": "tocando un artículo se abre su receta. **Deslizándolo a un costado lo discontinuás**: arriba queda **Deshacer** unos segundos, y el aviso de la campanita también lo deshace."
+ },
+ {
+  "clave": "2026-12-14-deslizar-01",
+  "tipo": "tarea",
+  "titulo": "Celular: deslizar un artículo lo discontinúa (con Deshacer)",
+  "modulo": "recetas",
+  "prioridad": "normal",
+  "detalle": "Diego 14/12: en la lista de Artículos del celular, deslizar a la derecha o izquierda discontinúa. Eligió cartel «Deshacer» (no sacudir el celular). Hecho en front #644; también el desplegable de agrupaciones del celular con negrita/cursiva como en la compu (front #643)."
+ },
+ {
+  "clave": "2026-12-14-deslizar-02",
+  "tipo": "cambio",
+  "titulo": "Celular: deslizar un artículo lo discontinúa (con Deshacer)",
+  "estado": "hecha",
+  "nota": "Front #644 (y #643 formato del desplegable)."
+ }
+]
