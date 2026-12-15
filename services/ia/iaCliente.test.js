@@ -56,6 +56,38 @@ test('geminiProvider.probarClave valida respuesta mock y devuelve 422-code en er
   assert.equal(badRes.error, 'ia_clave_invalida');
 });
 
+test('geminiProvider hace fallback automatico cuando Google retira un modelo (404 NOT_FOUND)', async () => {
+  const llamados = [];
+  const res = await gemini.generarTexto({
+    apiKey: 'AIzaSyFakeKey1234567890123',
+    modelo: 'gemini-2.5-flash',
+    parts: 'Hola',
+    json: true,
+    fetchImpl: async (url) => {
+      llamados.push(url);
+      if (url.includes('gemini-2.5-flash')) {
+        return {
+          ok: false,
+          status: 404,
+          text: async () => '{"error":{"code":404,"message":"This model models/gemini-2.5-flash is no longer available","status":"NOT_FOUND"}}',
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+        }),
+      };
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.modelo, 'gemini-3.5-flash-lite');
+  assert.deepEqual(res.json, { ok: true });
+  assert.equal(llamados.length, 2);
+});
+
 test('iaCuotasService.resolverConfigEfectiva respeta jerarquía Organización -> Negocio', () => {
   const soloOrg = ia.resolverConfigEfectiva({
     orgCfg: { api_key_enc: 'ENC_ORG', api_key_ult4: '1111', activa: true, perfil: 'estandar', tope_tokens_dia: 350000, tope_imagenes_dia: 6 },

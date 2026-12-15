@@ -178,8 +178,12 @@ function resolverConfigEfectiva({ orgCfg, bizCfg }) {
     tope_web_dia: Number(base?.tope_web_dia ?? preset.tope_web_dia),
     tope_imagenes_dia: Number(base?.tope_imagenes_dia ?? preset.tope_imagenes_dia),
     tope_facturas_dia: Number(base?.tope_facturas_dia ?? preset.tope_facturas_dia),
-    modelo_texto: base?.modelo_texto || gemini.MODELO_TEXTO_DEFAULT,
-    modelo_imagen: base?.modelo_imagen || gemini.MODELO_IMAGEN_DEFAULT,
+    modelo_texto: (!base?.modelo_texto || base.modelo_texto === 'gemini-2.5-flash')
+      ? gemini.MODELO_TEXTO_DEFAULT
+      : base.modelo_texto,
+    modelo_imagen: (!base?.modelo_imagen || base.modelo_imagen === 'gemini-2.5-flash-image')
+      ? gemini.MODELO_IMAGEN_DEFAULT
+      : base.modelo_imagen,
   };
 }
 

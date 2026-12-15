@@ -9,8 +9,10 @@
 'use strict';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const MODELO_TEXTO_DEFAULT = String(process.env.GEMINI_MODEL_TEXT || 'gemini-2.5-flash').trim();
-const MODELO_IMAGEN_DEFAULT = String(process.env.GEMINI_MODEL_IMAGE || 'gemini-2.5-flash-image').trim();
+const MODELO_TEXTO_DEFAULT = String(process.env.GEMINI_MODEL_TEXT || 'gemini-3.5-flash-lite').trim();
+const MODELO_IMAGEN_DEFAULT = String(process.env.GEMINI_MODEL_IMAGE || 'gemini-3.1-flash-image').trim();
+const MODELOS_TEXTO_FALLBACK = [MODELO_TEXTO_DEFAULT, 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+const MODELOS_IMAGEN_FALLBACK = [MODELO_IMAGEN_DEFAULT, 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
 const TIMEOUT_DEFAULT_MS = 45000;
 
 // Tarifas orientativas en USD para mostrar consumo estimado al dueño (no es facturación oficial).
@@ -151,11 +153,23 @@ async function fetchGemini({ apiKey, modelo, body, timeoutMs = TIMEOUT_DEFAULT_M
   }
 }
 
+async function fetchGeminiConFallback({ apiKey, modelo, fallbacks = [], body, timeoutMs = TIMEOUT_DEFAULT_MS, fetchImpl = fetch }) {
+  const lista = [...new Set([modelo, ...fallbacks].map((m) => String(m || '').trim().replace(/^models\//, '')).filter(Boolean))];
+  let ultimo = null;
+  for (const m of lista) {
+    const r = await fetchGemini({ apiKey, modelo: m, body, timeoutMs, fetchImpl });
+    if (!r.error || r.error !== 'ia_modelo_no_disponible') return r;
+    ultimo = r;
+  }
+  return ultimo || { error: 'ia_modelo_no_disponible', message: 'El modelo de Gemini configurado no está disponible para esa cuenta.' };
+}
+
 async function probarClave(apiKey, { modelo, fetchImpl = fetch } = {}) {
   const m = String(modelo || MODELO_TEXTO_DEFAULT).trim();
-  const r = await fetchGemini({
+  const r = await fetchGeminiConFallback({
     apiKey,
     modelo: m,
+    fallbacks: MODELOS_TEXTO_FALLBACK,
     timeoutMs: 18000,
     fetchImpl,
     body: {
@@ -207,7 +221,14 @@ async function generarTexto({
     body.tools = [{ google_search: {} }];
   }
 
-  const r = await fetchGemini({ apiKey, modelo, body, timeoutMs, fetchImpl });
+  const r = await fetchGeminiConFallback({
+    apiKey,
+    modelo,
+    fallbacks: MODELOS_TEXTO_FALLBACK,
+    body,
+    timeoutMs,
+    fetchImpl,
+  });
   if (r.error) return r;
 
   const candParts = r.data?.candidates?.[0]?.content?.parts || [];
@@ -264,7 +285,14 @@ async function editarImagen({
     },
   };
 
-  const r = await fetchGemini({ apiKey, modelo, body, timeoutMs, fetchImpl });
+  const r = await fetchGeminiConFallback({
+    apiKey,
+    modelo,
+    fallbacks: MODELOS_IMAGEN_FALLBACK,
+    body,
+    timeoutMs,
+    fetchImpl,
+  });
   if (r.error) return r;
 
   const candParts = r.data?.candidates?.[0]?.content?.parts || [];
