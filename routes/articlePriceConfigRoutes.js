@@ -81,6 +81,34 @@ const excluir = (sacar) => async (req, res, next) => {
 router.post('/:businessId/que-recomendar/excluidos/:articleId', requireFuncion('recomendar'), blockStaffWrite, excluir(true));
 router.delete('/:businessId/que-recomendar/excluidos/:articleId', requireFuncion('recomendar'), blockStaffWrite, excluir(false));
 
+// PUT /api/businesses/:businessId/que-recomendar/rubros  Body: { rubro, tope?, activo? }
+// Por rubro y sucursal (Diego 16/12/2026): cuántos platos salen por grupo (− / +) y si se recomienda.
+router.put('/:businessId/que-recomendar/rubros', requireFuncion('recomendar'), blockStaffWrite, async (req, res, next) => {
+  try {
+    const businessId = Number(req.params.businessId);
+    const rubro = String(req.body?.rubro || '').trim().slice(0, 120);
+    if (!rubro) return res.status(400).json({ ok: false, error: 'rubro_invalido' });
+    const { TOPE, TOPE_MAX } = require('../services/queRecomendar');
+    const pool = require('../config/db');
+    const { rows: [antes] } = await pool.query('SELECT tope, activo FROM recomendar_rubros WHERE business_id = $1 AND rubro = $2', [businessId, rubro]);
+    const tope = req.body?.tope != null ? Math.min(TOPE_MAX, Math.max(1, Number(req.body.tope) || TOPE)) : (antes?.tope ?? null);
+    const activo = req.body?.activo != null ? !!req.body.activo : (antes ? antes.activo : true);
+    await pool.query(
+      `INSERT INTO recomendar_rubros (business_id, rubro, tope, activo, updated_by, updated_at) VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (business_id, rubro) DO UPDATE SET tope = EXCLUDED.tope, activo = EXCLUDED.activo,
+         updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+      [businessId, rubro, tope, activo, req.user?.id ?? null]);
+    const activoAntes = antes ? antes.activo : true;
+    const topeAntes = antes?.tope ?? TOPE;
+    if (activoAntes !== activo) {
+      avisarAbm(req, { businessId, type: 'recomendar_rubro', title: `Qué recomendar: ${rubro} ${activo ? 'vuelve a recomendarse' : 'deja de recomendarse'}` });
+    } else if ((tope ?? TOPE) !== topeAntes) {
+      avisarAbm(req, { businessId, type: 'recomendar_rubro', title: `Qué recomendar: ${rubro}, hasta ${topeAntes} → ${tope} por grupo`, clave: `recomendar_tope_${businessId}_${rubro}` });
+    }
+    res.json({ ok: true, rubro, tope: tope ?? TOPE, activo });
+  } catch (e) { next(e); }
+});
+
 // ── Reparto por mail de «Qué recomendar» (Diego 16/12/2026) ─────────────────────────────────────
 // Un solo reparto por sucursal para mozos, gerente y marketing; contactos sin usuario; programado
 // (por defecto mensual, el día 1). Ver services/reparto.js. Solo dueño/admin (el Staff no lo ve).

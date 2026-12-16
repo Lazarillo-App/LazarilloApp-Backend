@@ -36,6 +36,9 @@ const DIAS = 30;
 const MIN_RUBRO = 4;
 const MIN_UNIDADES = 4;
 const MAX_INGREDIENTES = 12;
+// Platos por grupo que salen (pantalla, mozos y mail) si el dueño no eligió otro tope (− / +).
+const TOPE = 8;
+const TOPE_MAX = 20;
 const ADICIONAL = 0.3; // un artículo que cuesta menos del 30 % del precio típico del rubro es un adicional (extra cheddar)
 
 // Tipo de plato por el nombre del subrubro (sirve para cualquier POS; lo que no se reconoce queda
@@ -184,6 +187,14 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   const { rows: exc } = await db.query('SELECT article_id FROM recomendar_excluidos WHERE business_id = $1', [biz]);
   const sacados = new Set(exc.map((r) => Number(r.article_id)));
   for (const r of rubros) for (const p of r.platos) if (sacados.has(p.articleId)) p.excluido = true;
+  // Por rubro: tope de platos por grupo y si se recomienda (Diego 16/12/2026).
+  const { rows: cfg } = await db.query('SELECT rubro, tope, activo FROM recomendar_rubros WHERE business_id = $1', [biz]);
+  const deRubro = new Map(cfg.map((c) => [c.rubro, c]));
+  for (const r of rubros) {
+    const c = deRubro.get(r.nombre);
+    r.tope = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope) || TOPE));
+    r.activo = c ? c.activo !== false : true;
+  }
   const conReceta = rubros.reduce((s, r) => s + r.n, 0);
   return {
     ok: true,
@@ -193,8 +204,10 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
     vendidos: tot?.vendidos || 0,
     clasificados: conReceta,
     conImportes: !staff,
-    rubros: staff ? sinImportes(rubros).map((r) => ({ ...r, platos: r.platos.filter((p) => !p.excluido) })) : rubros,
+    rubros: staff
+      ? sinImportes(rubros).filter((r) => r.activo).map((r) => ({ ...r, platos: r.platos.filter((p) => !p.excluido) }))
+      : rubros,
   };
 }
 
-module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES };
+module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES, TOPE, TOPE_MAX };

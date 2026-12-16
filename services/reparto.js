@@ -250,9 +250,11 @@ async function armarMail(businessId, { prueba = false } = {}) {
     for (const r of rows) if (r.d) descs.set(Number(r.articulo_id), r.d);
   }
   let secciones = 0; let platos = 0;
-  const cuerpo = qr.rubros.map((r) => {
-    const est = r.platos.filter((p) => p.cuadrante === 'estrella').slice(0, MAX_POR_COLUMNA);
-    const rec = r.platos.filter((p) => p.cuadrante === 'empujar').slice(0, MAX_POR_COLUMNA);
+  // Solo los rubros que se recomiendan (staff:true ya los filtra) y hasta el tope de cada uno.
+  const cuerpo = qr.rubros.filter((r) => r.activo !== false).map((r) => {
+    const tope = Number(r.tope) || MAX_POR_COLUMNA;
+    const est = r.platos.filter((p) => p.cuadrante === 'estrella').slice(0, tope);
+    const rec = r.platos.filter((p) => p.cuadrante === 'empujar').slice(0, tope);
     if (!est.length && !rec.length) return '';
     secciones++; platos += est.length + rec.length;
     return `<div style="margin:16px 0 2px;font:700 14px Sora,Arial;color:#15213E">${esc(r.nombre)}</div>${CABEZA_GRUPOS}`
