@@ -1,0 +1,18 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-titulo",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "elige con **− / +** hasta cuántos platos salen por grupo en ese rubro (por defecto 8)",
+  "reemplazar": "elige con **− / +**, en el título de Estrellas y en el de Recomendá, hasta cuántos platos salen en cada uno (por defecto 8)"
+ },
+ {
+  "clave": "2026-12-16-manual-qr-titulo-2",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "**Separar** los vuelve a dejar solos.",
+  "reemplazar": "**Separar** los vuelve a dejar solos. El rubro juntado se llama con los dos nombres; en **Nombre** se puede poner otro (es el que sale en el mail)."
+ }
+]

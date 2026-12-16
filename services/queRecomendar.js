@@ -184,7 +184,7 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
        FROM sales_daily_items WHERE business_id = $1 AND day > current_date - $2::int AND qty > 0`, [biz, DIAS]);
   const precioPrincipal = await precioPrincipalDe(biz, db);
   // Por rubro: tope de platos por grupo, si se recomienda y con qué rubro se junta (Diego 16/12/2026).
-  const { rows: cfg } = await db.query('SELECT rubro, tope, activo, junto_a FROM recomendar_rubros WHERE business_id = $1', [biz]);
+  const { rows: cfg } = await db.query('SELECT rubro, tope, tope_rec, activo, junto_a, titulo FROM recomendar_rubros WHERE business_id = $1', [biz]);
   const juntos = new Map();
   for (const c of cfg) if (c.junto_a && c.junto_a !== c.rubro) juntos.set(c.rubro, c.junto_a);
   // Sin cadenas: si el destino también está juntado, va al destino final.
@@ -199,7 +199,11 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   const deRubro = new Map(cfg.map((c) => [c.rubro, c]));
   for (const r of rubros) {
     const c = deRubro.get(r.nombre);
-    r.tope = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope) || TOPE));
+    r.tope = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope) || TOPE));           // Estrellas
+    r.topeRec = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope_rec) || TOPE));  // Recomendá
+    // Nombre que se ve y sale en el mail: el que eligió el dueño o, si tiene rubros juntados, todos.
+    r.tituloPropio = !!(c?.titulo && String(c.titulo).trim());
+    r.titulo = r.tituloPropio ? String(c.titulo).trim() : [r.nombre, ...(r.juntados || [])].join(' + ');
     r.activo = c ? c.activo !== false : true;
   }
   const conReceta = rubros.reduce((s, r) => s + r.n, 0);
