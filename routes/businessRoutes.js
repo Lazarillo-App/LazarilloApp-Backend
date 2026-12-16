@@ -395,7 +395,9 @@ router.get('/:id/config', async (req, res, next) => {
       'SELECT props FROM app_businesses WHERE id = $1 LIMIT 1',
       [bizId]
     );
-    const props = rows[0]?.props || {};
+    // Redondeo por defecto según los precios del negocio, si nadie eligió uno (Diego 15/12/2026)
+    const redondeoAuto = require('../services/redondeoAuto');
+    const props = await redondeoAuto.completarRedondeo(pool, bizId, rows[0]?.props || {});
     res.json({
       ok: true,
             config: {
@@ -405,8 +407,11 @@ router.get('/:id/config', async (req, res, next) => {
         ventas_alerta_dias: Number(props.ventas_alerta_dias ?? 30),
         precio_costeo_insumos: props.precio_costeo_insumos || 'ultima_compra',
         costo_con_impuestos: props.costo_con_impuestos !== false,
-        redondeo_precios: props.redondeo_precios ?? null,
+        redondeo_precios: redondeoAuto.redondeoEfectivo(props),
         redondeo_mostrar_modal: props.redondeo_mostrar_modal ?? true,
+        // 'auto' = lo eligió Lazarillo según los precios (redondeo_auto: { valor, pct, n }); 'usuario' = lo eligió alguien
+        redondeo_origen: redondeoAuto.eligioUsuario(props) ? 'usuario' : (props.redondeo_auto ? 'auto' : null),
+        redondeo_auto: props.redondeo_auto || null,
         desperdicio_global_pct: Number(props.desperdicio_global_pct ?? 5),
         divisa: props.divisa || 'ARS',
         notificar_alta_articulo_insumo: props.notificar_alta_articulo_insumo ?? true,
