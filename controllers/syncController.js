@@ -7,6 +7,7 @@ const { notifyAutoAssign } = require('../services/notificationService');
 const { fetchMaxiInsumos, normalizarInsumosMaxi } = require('../services/maxiSuppliesService');
 const { reconcileManualsAfterSync } = require('../services/manualReconciliation');
 const { schemaDeNegocio } = require('../services/maxiPdvMap');
+const { codigoPosDe } = require('../utils/codigoPosArticulo');
 
 // fetch nativo (Node 18+) o fallback a node-fetch
 const fetchNative =
@@ -575,11 +576,15 @@ exports.listArticlesFromDB = async (req, res) => {
     [principalId]
   );
 
-  const porId = new Map(rows.map((r) => [Number(r.id), r]));
+  const porId = new Map(rows.map((r) => [
+    Number(r.id),
+    { ...r, codigo_pos: codigoPosDe(r.id, r.raw, r.origen) },
+  ]));
   for (const r of manualRows) {
     porId.set(Number(r.id), {
       id: r.id, nombre: r.nombre, categoria: r.categoria, subrubro: r.subrubro,
-      precio: r.precio, costo: null, codigo_maxi: r.codigo, raw: { codigo_maxi: r.codigo }, origen: 'manual',
+      precio: r.precio, costo: null, codigo_maxi: r.codigo, codigo_pos: null,
+      raw: { codigo_maxi: r.codigo }, origen: 'manual',
     });
   }
   const allItems = Array.from(porId.values());
@@ -751,6 +756,7 @@ exports.listArticlesTreeFromDB = async (req, res) => {
       // raw (y en app_articles.props) pero el árbol no la devolvía, así que
       // la app (Vista Diseño) nunca la veía.
       `SELECT articulo_id, nombre, categoria, subrubro, precio, origen,
+              NULLIF(TRIM(raw->>'codigo'), '') AS raw_codigo,
               NULLIF(TRIM(raw->>'descripc'), '') AS descripcion_original,
               NULLIF(TRIM(descripcion), '') AS descripcion_propia
          FROM public.maxi_articles
@@ -817,6 +823,7 @@ exports.listArticlesTreeFromDB = async (req, res) => {
       const byCat = bySub.get(sub);
       if (!byCat.has(cat)) byCat.set(cat, []);
       byCat.get(cat).push({ id: r.articulo_id, nombre: r.nombre, precio: r.precio ?? null, origen: r.origen ?? null,
+        codigo_pos: codigoPosDe(r.articulo_id, r.raw_codigo ? { codigo: r.raw_codigo } : null, r.origen),
         // descripcion = la que se usa (la propia de Lazarillo si hay, si no la
         // de MaxiRest); las otras dos van aparte para que la app sepa de dónde
         // sale (Vista Diseño puede ocultar la de MaxiRest; el modal la edita).

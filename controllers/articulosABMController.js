@@ -7,6 +7,7 @@ const { avisarAlEquipoSinEsperar } = require('../services/notificationService');
 const { invalidateCacheForBiz } = require('../middleware/cacheJson');
 const { logAudit } = require('../services/audit/auditLog');
 const { schemaDeNegocio } = require('../services/maxiPdvMap');
+const { codigoPosDe } = require('../utils/codigoPosArticulo');
 
 // 'mayuscula' → TODO MAYÚSCULA. 'titulo' → solo la primera letra del nombre en
 // mayúscula, el resto en minúscula (así lo pidió la usuaria explícitamente,
@@ -373,10 +374,22 @@ exports.posLibres = async (req, res, next) => {
     const q = String(req.query.q || '').trim();
     const vals = [storageBizId];
     let filtro = '';
-    if (/^\d+$/.test(q)) { vals.push(`${q}%`); filtro = `AND ma.articulo_id::text LIKE $2`; }
+    if (/^\d+$/.test(q)) {
+      vals.push(`${q}%`);
+      filtro = `AND (
+        ma.articulo_id::text LIKE $2
+        OR COALESCE(
+             NULLIF(TRIM(ma.raw->>'codigo'), ''),
+             CASE WHEN ma.articulo_id BETWEEN 600000001 AND 899999999
+                  THEN (ma.articulo_id % 100000000)::text
+                  ELSE ma.articulo_id::text END
+           ) LIKE $2
+      )`;
+    }
     else if (q) { vals.push(`%${q}%`); filtro = `AND (ma.nombre ILIKE $2 OR ma.nombre_maxi ILIKE $2)`; }
     const { rows } = await pool.query(
-      `SELECT ma.articulo_id AS id, ma.nombre, ma.subrubro AS rubro, ma.precio
+      `SELECT ma.articulo_id AS id, ma.nombre, ma.subrubro AS rubro, ma.precio, ma.origen,
+              NULLIF(TRIM(ma.raw->>'codigo'), '') AS raw_codigo
          FROM maxi_articles ma
         WHERE ma.business_id = $1 AND ma.articulo_id > 0 ${filtro}
           AND NOT EXISTS (SELECT 1 FROM recetas r WHERE r.business_id = ma.business_id AND r.article_id = ma.articulo_id)
@@ -387,7 +400,14 @@ exports.posLibres = async (req, res, next) => {
         LIMIT 60`,
       vals
     );
-    return res.json({ ok: true, articulos: rows });
+    const articulos = rows.map((r) => ({
+      id: r.id,
+      codigo_pos: codigoPosDe(r.id, r.raw_codigo ? { codigo: r.raw_codigo } : null, r.origen),
+      nombre: r.nombre,
+      rubro: r.rubro,
+      precio: r.precio,
+    }));
+    return res.json({ ok: true, articulos });
   } catch (e) { return next(e); }
 };
 
@@ -416,7 +436,8 @@ exports.obtenerArticulo = async (req, res, next) => {
     const { rows } = await pool.query(
       `SELECT ma.articulo_id AS id, ma.nombre,
               ma.subrubro AS rubro, ma.categoria AS subrubro,
-              ma.precio, aa.codigo, ma.nombre_original,
+              ma.precio, ma.origen, aa.codigo, ma.nombre_original,
+              NULLIF(TRIM(ma.raw->>'codigo'), '') AS raw_codigo,
               NULLIF(TRIM(ma.raw->>'nombre'), '') AS nombre_maxi, -- cómo se llama en MaxiRest (ⓘ del modal, Diego 12/11)
               NULLIF(TRIM(ma.raw->>'descripc'), '') AS descripcion_original,
               NULLIF(TRIM(ma.descripcion), '') AS descripcion_propia
@@ -426,6 +447,12 @@ exports.obtenerArticulo = async (req, res, next) => {
       [storageBizId, articleId]
     );
     if (!rows.length) return res.status(404).json({ ok: false, error: 'No encontrado' });
+    rows[0].codigo_pos = codigoPosDe(
+      rows[0].id,
+      rows[0].raw_codigo ? { codigo: rows[0].raw_codigo } : null,
+      rows[0].origen
+    );
+    delete rows[0].raw_codigo;
     // Igual que el árbol (listArticlesTreeFromDB): la descripción de MaxiRest que guarda el
     // sync perdió los acentos; si el negocio tiene réplica, manda la de la réplica (Diego 12/11).
     try {
