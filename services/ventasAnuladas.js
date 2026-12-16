@@ -61,6 +61,8 @@ async function ventaDe(businessId, sucursal, comprobante, fecha, db = pool) {
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS filas, SUM(importe)::float8 AS importe,
             string_agg(DISTINCT TRIM(cobro), ' + ') AS cobro, MAX(TRIM(mesa)) AS mesa,
+            -- Cada cobro del comprobante (Diego 15/12/2026: «al anularlo debería avisar» que salen todos).
+            jsonb_agg(jsonb_build_object('cobro', TRIM(cobro), 'importe', importe::float8) ORDER BY importe DESC) AS cobros,
             jsonb_object_agg("rowId", "importeManual") FILTER (WHERE "importeManual" IS NOT NULL) AS manuales
        FROM gestion_ventas
       WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $2::bigint
