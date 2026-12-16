@@ -378,6 +378,36 @@ function startCierresCron() {
   }, { timezone: tz });
 }
 
+/**
+ * Reparto por mail de «Qué recomendar» (Diego 16/12/2026): una vez por día manda los repartos a los que
+ * les toca hoy (por defecto mensual, el día 1) y que todavía no salieron (services/reparto.js).
+ * - REPARTO_CRON=1 / 0 → fuerza encenderlo / apagarlo. Sin la variable, corre donde corre la ingesta de
+ *   gestion (un solo servicio: testing y producción comparten la base, así nadie recibe dos mails).
+ * - CRON_REPARTO_SCHEDULE → default "10 9 * * *" (09:10).
+ */
+let repartoStarted = false;
+
+function startRepartoCron() {
+  if (repartoStarted) return;
+  repartoStarted = true;
+  const forzado = process.env.REPARTO_CRON;
+  const habilitado = forzado === '1' || (forzado !== '0' && gestionCronHabilitado());
+  if (!habilitado) {
+    console.log(`[cron] reparto por mail deshabilitado en este servicio (${process.env.RENDER_SERVICE_NAME || 'local'})`);
+    return;
+  }
+  const tz = process.env.CRON_TZ || 'America/Argentina/Buenos_Aires';
+  const expr = process.env.CRON_REPARTO_SCHEDULE || '10 9 * * *';
+  console.log(`[cron] reparto por mail habilitado. TZ=${tz} schedule=${expr}`);
+  cron.schedule(expr, async () => {
+    try {
+      await require('./reparto').corridaDiaria();
+    } catch (e) {
+      console.error('[cron] ❌ error en reparto por mail:', e.message);
+    }
+  }, { timezone: tz });
+}
+
 function startGestionCron() {
   if (gestionStarted) return;
   gestionStarted = true;
@@ -398,6 +428,8 @@ function startGestionCron() {
   startServiciosCron();
   // Cierres mensuales: su propia llave (CIERRES_CRON).
   startCierresCron();
+  // Reparto por mail: su propia llave (REPARTO_CRON).
+  startRepartoCron();
 
   if (!gestionCronHabilitado()) {
     console.log(`[cron] ingesta de gestion deshabilitada en este servicio (${process.env.RENDER_SERVICE_NAME || 'local'})`);
