@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-tope-rubro",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "En la matriz sigue estando.",
+  "reemplazar": "En la matriz sigue estando.\n\n**Cuántos y qué rubros.** Arriba de las listas, el dueño elige con **− / +** hasta cuántos platos salen por grupo en ese rubro (por defecto 8): lo que ves es exactamente lo que sale en el mail y lo que ven los mozos, y abajo dice cuántos quedan afuera. **No recomendar este rubro** lo saca del mail y de la vista de los mozos (queda tachado en los botones de arriba); **Volver a recomendar** lo pone de nuevo. Vale por sucursal. **✉ Mail y prueba** abre el reparto para cargar contactos y mandar una prueba."
+ }
+]
