@@ -1,0 +1,18 @@
+[
+  {
+    "clave": "2026-12-16-manual-concil-fuentes",
+    "tipo": "manual_seccion",
+    "capitulo": "conciliacion-bancaria",
+    "seccion": "tus-fuentes",
+    "buscar": "Lo que no se trae solo lo subís con su **archivo**, en las tarjetas:",
+    "reemplazar": "Si todavía no hay nada para conciliar, la pantalla te dice qué falta conectar (tu POS o Mercado Pago) con su botón. Si tu POS no se integra todavía, tocá **Subí los informes a mano** (o la **⚙** › subir archivos a mano) y cargá cada **archivo** en su tarjeta:"
+  },
+  {
+    "clave": "2026-12-16-manual-concil-kpi",
+    "tipo": "manual_seccion",
+    "capitulo": "conciliacion-bancaria",
+    "seccion": "conciliar",
+    "buscar": "- Los **pagos de cuenta corriente** del día",
+    "reemplazar": "- Los números de la barra se tocan: **Conciliados** te lleva a lo conciliado y **Pendientes** a lo pendiente (lo mismo que el selector del banco).\n- Los **pagos de cuenta corriente** del día"
+  }
+]
