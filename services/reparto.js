@@ -266,10 +266,10 @@ async function armarMail(businessId, { prueba = false } = {}) {
   const cuerpo = qr.rubros.filter((r) => r.activo !== false).map((r) => {
     const tope = Number(r.tope) || MAX_POR_COLUMNA;
     const est = r.platos.filter((p) => p.cuadrante === 'estrella').slice(0, tope);
-    const rec = r.platos.filter((p) => p.cuadrante === 'empujar').slice(0, tope);
+    const rec = r.platos.filter((p) => p.cuadrante === 'empujar').slice(0, Number(r.topeRec) || tope);
     if (!est.length && !rec.length) return '';
     secciones++; platos += est.length + rec.length;
-    return `<div style="margin:16px 0 2px;font:700 14px Sora,Arial;color:#15213E">${esc(r.nombre)}</div>${CABEZA_GRUPOS}`
+    return `<div style="margin:16px 0 2px;font:700 14px Sora,Arial;color:#15213E">${esc(r.titulo || r.nombre)}</div>${CABEZA_GRUPOS}`
       + '<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr>'
       + `<td width="50%" valign="top" style="padding-right:10px">${columna(est, descs)}</td>`
       + `<td width="50%" valign="top" style="padding-left:10px">${columna(rec, descs)}</td></tr></table>`;
