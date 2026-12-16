@@ -182,7 +182,9 @@ router.get('/cierres', responder(async (req) => {
   const calcular = sp.get('calcular');
   if (calcular) {
     if (!/^\d{4}-\d{2}$/.test(calcular)) throw new api.ErrorDatos('calcular: AAAA-MM');
-    return cierres.calcularCierre({ business: req.business, organizationId: req.gestion.organizationId, sucursal, mes: calcular });
+    // Con los costos de receta guardados al cierre de ese mes, si los hay (si no, los de hoy).
+    const costosFijos = await cierres.costosGuardados(req.gestion.businessId, sucursal, calcular);
+    return cierres.calcularCierre({ business: req.business, organizationId: req.gestion.organizationId, sucursal, mes: calcular, costosFijos });
   }
   return { cierres: await cierres.listar({ businessId: req.gestion.businessId, sucursal }) };
 }));

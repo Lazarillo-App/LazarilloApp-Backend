@@ -3,7 +3,8 @@
 // Tarea ÚNICA (Diego 15/12/2026, #229): primera carga de cierres_mensuales.
 //   · ene-2025 → el mes anterior al último cerrado: 'relleno' (Balance + food cost por compras, sin
 //     teórico: con el costo de receta de hoy daría un número que nunca existió).
-//   · el último mes cerrado: 'cierre' con teórico (costo de receta del día en que corre).
+//   · el último mes cerrado: 'cierre' con teórico (guarda el costo de receta del día en que corre).
+// Después la corrida diaria los mantiene al día con los datos de hoy (services/cierresMensuales.js).
 // Solo corre en el servicio de los relojes (cierresHabilitado): testing y producción comparten la
 // base y la escritura tiene que pasar una sola vez.
 'use strict';
