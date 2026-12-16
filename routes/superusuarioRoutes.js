@@ -313,6 +313,28 @@ router.delete('/manual/:id', async (req, res, next) => {
   try { responder(res, await manual.borrar(req.params.id, req.user.id)); } catch (e) { next(e); }
 });
 
+// Reconciliación de duplicados CSV ↔ Cucina (ej. Renato negocio 231): reporte de pendientes y unión.
+const cucinaRecon = require('../services/cucinaReconciliacion');
+router.get('/negocios/:id/cucina-duplicados', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ ok: false, error: 'negocio_invalido' });
+    res.json(await cucinaRecon.inspeccionarDuplicadosCucina(id));
+  } catch (e) { next(e); }
+});
+router.post('/negocios/:id/cucina-duplicados/unir', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ ok: false, error: 'negocio_invalido' });
+    const { dryRun = false, soloExactos = true, paresManuales = [] } = req.body || {};
+    res.json(await cucinaRecon.unirDuplicadosCucina(id, {
+      dryRun: Boolean(dryRun),
+      soloExactos: Boolean(soloExactos),
+      paresManuales: Array.isArray(paresManuales) ? paresManuales : [],
+    }));
+  } catch (e) { next(e); }
+});
+
 // Super usuarios (Diego).
 router.get('/', ctrl.listar);
 router.put('/:id', ctrl.cambiar);

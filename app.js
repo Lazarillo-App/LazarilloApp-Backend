@@ -382,6 +382,8 @@ const PORT = process.env.PORT || 4000;
     require('./services/tareasUnicas/salidasStockInicial').programar();
     // Primera carga de los cierres mensuales (food cost, teórico, personal) — #229, 15/12/2026.
     require('./services/tareasUnicas/cierresRelleno').programar();
+    // Unir duplicados CSV ↔ Cucina en Renato (negocio 231) — 15/12/2026.
+    require('./services/tareasUnicas/renatoCucinaDuplicados').programar();
   } catch (err) {
     console.error('❌ Error ejecutando migraciones:', err);
     process.exit(1);

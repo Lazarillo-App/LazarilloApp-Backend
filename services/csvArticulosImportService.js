@@ -10,6 +10,53 @@
 const pool = require('../config/db');
 const XLSX = require('xlsx');
 const fs = require('fs');
+const { POS_OFFSETS } = require('../utils/codigoPosArticulo');
+
+/**
+ * Detecta si el negocio usa un POS con offset interno (Cucina 700M, Waitry 600M, Wona 800M)
+ * para que la importación CSV escriba sobre el mismo articulo_id y no duplique productos.
+ */
+async function detectarOffsetPosNegocio(client, businessId) {
+  const checks = [
+    { tabla: 'integraciones_cucina', origen: 'cucina', base: POS_OFFSETS.cucina },
+    { tabla: 'integraciones_waitry', origen: 'waitry', base: POS_OFFSETS.waitry },
+    { tabla: 'integraciones_wona', origen: 'wona', base: POS_OFFSETS.wona },
+  ];
+  for (const c of checks) {
+    try {
+      const { rows } = await client.query(`SELECT 1 FROM ${c.tabla} WHERE business_id = $1 LIMIT 1`, [businessId]);
+      if (rows.length) return { base: c.base, origen: c.origen };
+    } catch { /* tabla opcional */ }
+  }
+  try {
+    const { rows } = await client.query(
+      `SELECT origen FROM maxi_articles
+        WHERE business_id = $1 AND origen IN ('cucina', 'waitry', 'wona')
+        GROUP BY origen ORDER BY COUNT(*) DESC LIMIT 1`,
+      [businessId]
+    );
+    const orig = rows[0]?.origen;
+    if (orig && POS_OFFSETS[orig]) return { base: POS_OFFSETS[orig], origen: orig };
+  } catch { /* sin datos */ }
+  return { base: 0, origen: null };
+}
+
+/**
+ * Resuelve el articulo_id final de una fila CSV: si el negocio usa un POS con offset (ej. Cucina)
+ * y el código del archivo es un número corto (1..99.999.999), lo lleva a `base + cod`
+ * salvo que ya exista un artículo legado sin offset y no exista su par con offset.
+ */
+function resolverArticuloIdImportado(cod, { posOffset = 0, existingIds = new Set() } = {}) {
+  const n = Number(cod);
+  if (!Number.isInteger(n) || n <= 0 || n >= 100_000_000 || !posOffset) {
+    return { articulo_id: n, raw: {} };
+  }
+  const conOffset = posOffset + n;
+  if (existingIds.has(conOffset) || !existingIds.has(n)) {
+    return { articulo_id: conOffset, raw: { codigo: String(n), _source: 'csv' } };
+  }
+  return { articulo_id: n, raw: {} };
+}
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -318,6 +365,16 @@ async function importPaired({
     for (const [cod, nombre] of rubrosMap.entries()) rubroNombreByCod.set(cod, nombre);
     for (const [cod, info] of subrubrosMap.entries()) subrubroNombreByCod.set(cod, info.nombre);
 
+    const posInfo = await detectarOffsetPosNegocio(client, targetBizId);
+    const existingIds = new Set();
+    if (posInfo.base > 0) {
+      const { rows: exRows } = await client.query(
+        `SELECT articulo_id FROM maxi_articles WHERE business_id = $1 AND articulo_id > 0`,
+        [targetBizId]
+      );
+      for (const r of exRows) existingIds.add(Number(r.articulo_id));
+    }
+
     for (let i = 0; i < articulosData.items.length; i += CHUNK) {
       const chunk = articulosData.items.slice(i, i + CHUNK);
       const values = [];
@@ -331,10 +388,11 @@ async function importPaired({
         const subrubroNombre = it.subrubro_nombre || (it.cod_subrubro != null
           ? subrubroNombreByCod.get(it.cod_subrubro) || null
           : null);
+        const resuelto = resolverArticuloIdImportado(it.articulo_id, { posOffset: posInfo.base, existingIds });
 
-        values.push(`($${p},$${p + 1},$${p + 2},$${p + 3},$${p + 4},$${p + 5},'{}'::jsonb,NOW(),$${p + 6},'csv')`);
-        params.push(targetBizId, it.articulo_id, it.nombre, rubroNombre, subrubroNombre, it.precio, batchId);
-        p += 7;
+        values.push(`($${p},$${p + 1},$${p + 2},$${p + 3},$${p + 4},$${p + 5},$${p + 6}::jsonb,NOW(),$${p + 7},'csv')`);
+        params.push(targetBizId, resuelto.articulo_id, it.nombre, rubroNombre, subrubroNombre, it.precio, JSON.stringify(resuelto.raw), batchId);
+        p += 8;
       }
 
       const res = await client.query(
@@ -346,6 +404,7 @@ async function importPaired({
            categoria       = EXCLUDED.categoria,
            subrubro        = COALESCE(EXCLUDED.subrubro, maxi_articles.subrubro),
            precio          = EXCLUDED.precio,
+           raw             = CASE WHEN maxi_articles.raw IS NULL OR maxi_articles.raw = '{}'::jsonb THEN EXCLUDED.raw ELSE maxi_articles.raw END,
            upload_batch_id = EXCLUDED.upload_batch_id,
            origen          = COALESCE(maxi_articles.origen, EXCLUDED.origen),
            updated_at      = NOW()
@@ -460,6 +519,16 @@ async function importArticulosFromFile({ businessId, filePath, mapeo = {} }) {
       items.push({ articulo_id: cod, nombre: nombre.slice(0, 200), categoria: rubro, subrubro, precio });
     }
 
+    const posInfo = await detectarOffsetPosNegocio(client, targetBizId);
+    const existingIds = new Set();
+    if (posInfo.base > 0) {
+      const { rows: exRows } = await client.query(
+        `SELECT articulo_id FROM maxi_articles WHERE business_id = $1 AND articulo_id > 0`,
+        [targetBizId]
+      );
+      for (const r of exRows) existingIds.add(Number(r.articulo_id));
+    }
+
     const CHUNK = 200;
     const batchId = `csv-art-${Date.now()}`;
     let inserted = 0, updated = 0;
@@ -471,9 +540,10 @@ async function importArticulosFromFile({ businessId, filePath, mapeo = {} }) {
       const params = [];
       let p = 1;
       for (const it of chunk) {
-        values.push(`($${p},$${p + 1},$${p + 2},$${p + 3},$${p + 4},$${p + 5},'{}'::jsonb,NOW(),$${p + 6},'csv')`);
-        params.push(targetBizId, it.articulo_id, it.nombre, it.categoria, it.subrubro, it.precio, batchId);
-        p += 7;
+        const resuelto = resolverArticuloIdImportado(it.articulo_id, { posOffset: posInfo.base, existingIds });
+        values.push(`($${p},$${p + 1},$${p + 2},$${p + 3},$${p + 4},$${p + 5},$${p + 6}::jsonb,NOW(),$${p + 7},'csv')`);
+        params.push(targetBizId, resuelto.articulo_id, it.nombre, it.categoria, it.subrubro, it.precio, JSON.stringify(resuelto.raw), batchId);
+        p += 8;
       }
       const res = await client.query(
         `INSERT INTO maxi_articles
@@ -481,7 +551,9 @@ async function importArticulosFromFile({ businessId, filePath, mapeo = {} }) {
          VALUES ${values.join(',')}
          ON CONFLICT (business_id, articulo_id) DO UPDATE SET
            nombre = EXCLUDED.nombre, categoria = EXCLUDED.categoria, subrubro = EXCLUDED.subrubro,
-           precio = EXCLUDED.precio, upload_batch_id = EXCLUDED.upload_batch_id,
+           precio = EXCLUDED.precio,
+           raw = CASE WHEN maxi_articles.raw IS NULL OR maxi_articles.raw = '{}'::jsonb THEN EXCLUDED.raw ELSE maxi_articles.raw END,
+           upload_batch_id = EXCLUDED.upload_batch_id,
            origen = COALESCE(maxi_articles.origen, EXCLUDED.origen), updated_at = NOW()
          RETURNING (xmax = 0) AS is_insert`, params);
       for (const r of res.rows) { if (r.is_insert) inserted++; else updated++; }
@@ -505,4 +577,5 @@ async function importArticulosFromFile({ businessId, filePath, mapeo = {} }) {
 }
 
 module.exports = {
-  _codigoONombre: codigoONombre, importPaired, importArticulosFromFile, parseFile, normalizarMapeo };
+  _codigoONombre: codigoONombre, _resolverArticuloIdImportado: resolverArticuloIdImportado,
+  importPaired, importArticulosFromFile, parseFile, normalizarMapeo };

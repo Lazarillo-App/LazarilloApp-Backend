@@ -412,7 +412,23 @@ async function aplicarArticulos(bid) {
       try { await fn(bid); } catch (e) { console.warn(`[cucina] ${bid} ${n}:`, e.message); }
     }
   }
-  return { nuevos: nuevos.length, actualizados };
+  // Evitar duplicados con artículos importados previamente por CSV o creados a mano en Lazarillo:
+  // si existe el mismo código + mismo nombre en CSV (o un manual con ese código POS), los unimos.
+  let unidos = 0;
+  try {
+    const { unirDuplicadosCucina } = require('./cucinaReconciliacion');
+    const rUnir = await unirDuplicadosCucina(bid, { dryRun: false, soloExactos: true });
+    unidos = rUnir.unidos || 0;
+  } catch (e) {
+    console.warn(`[cucina] ${bid} unir duplicados:`, e.message);
+  }
+  try {
+    const { reconcileManualsAfterSync } = require('./manualReconciliation');
+    await reconcileManualsAfterSync(bid);
+  } catch (e) {
+    console.warn(`[cucina] ${bid} reconciliar manuales:`, e.message);
+  }
+  return { nuevos: nuevos.length, actualizados, unidos };
 }
 
 /** Pasa las ventas por producto de esos días a sales_daily_items y rearma los acumulados. */
