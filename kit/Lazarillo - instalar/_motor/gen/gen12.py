@@ -150,3 +150,45 @@ def generar_12s(B, anio, salida=None, hasta=None):
         for c in ws['F'][1:]: c.number_format = 'mm-dd-yy'
         wb.save(salida)
     return out
+
+
+# ITEMS POR COMPROBANTE (Diego, 15/12/2026: «si ese comprobante que anulamos generaba una
+# estadística de 1.000 hamburguesas vamos a tener el problema, ya que vienen por separado los
+# informes»). El detalle de cada ticket (mxite), SOLO para Lazarillo: sube a Render como
+# i22i_items_por_comprobante_<año>; no va al MEGA, ni a Transaccionales, ni a la copia del Drive.
+# Con esto, cuando en Lazarillo se anula un comprobante (cargado dos veces, por error), se restan
+# del ranking (12) exactamente sus artículos. Una fila por línea del ticket, todo, sin filtros,
+# igual que el 12: CANTIDAD × PRECIO de cada línea es lo que ese ticket suma al IMPORTE del 12.
+# COMPROBANT tiene el mismo texto que el 22 (sin los espacios de los costados): «TIC 0001-20102974».
+CPB_ITEMS = {'7': 'FCB', '9': 'NCB', 'B': 'TIC', '6': 'FCA', 'A': 'FCA', '8': 'NCA'}   # = inf22_pdv.CPB
+
+def _comprobante(cpb, pre, num):
+    cpb = str(cpb).strip()   # MaxiRest guarda el tipo con espacio ('7 ', 'B ')
+    try:
+        return '%s %04d-%08d' % (CPB_ITEMS.get(cpb, cpb), int(pre), int(num))
+    except (TypeError, ValueError):
+        return ('%s %s-%s' % (CPB_ITEMS.get(cpb, cpb), pre, num)).strip()
+
+def generar_items(B, anio, hasta=None):
+    it = pd.read_csv(B+"22_ventas_items.tsv", sep="\t", dtype=str, keep_default_na=False)
+    ar = pd.read_csv(B+"09_articulos.tsv",    sep="\t", dtype=str, keep_default_na=False)
+    it['f'] = pd.to_datetime(it['fecha'], errors='coerce')
+    w = it[(it.f >= f"{anio}-01-01") & (it.f < f"{anio+1}-01-01")]
+    if hasta is not None:  w = w[w.f <= str(hasta)]
+    w = w.copy()
+    cant, prec = D(w['cantidad']), D(w['precio'])
+    nom = dict(zip(ar.codigo, ar.nombre))
+    out = pd.DataFrame({
+        'COMPROBANT': [_comprobante(c, p, n) for c, p, n in zip(w.cod_cpb, w.prefijo, w.numero)],
+        'FECHA'     : w.f.values,
+        'TURNO'     : w.turno.astype(str).str.strip().values,
+        'CODIGO'    : pd.to_numeric(w.cod_art, errors='coerce').fillna(0).astype(int).values,
+        'NOMBRE'    : [(nom.get(k) or 'ARTICULOS INEXISTENTES')[:30].strip() for k in w.cod_art],
+        'CANTIDAD'  : r2(cant, 3),
+        'PRECIO'    : r2(prec),
+        'IMPORTE'   : r2([a * b for a, b in zip(cant, prec)]),
+        'IMP_DTO'   : pd.to_numeric(w.imp_dto, errors='coerce').fillna(0).values,
+        'PADRE'     : w.padre.astype(str).str.strip().values,
+        'HIJO'      : w.hijo.astype(str).str.strip().values,
+    })
+    return out.sort_values(['FECHA', 'COMPROBANT'], kind='stable').reset_index(drop=True)
