@@ -206,6 +206,12 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
     r.titulo = r.tituloPropio ? String(c.titulo).trim() : [r.nombre, ...(r.juntados || [])].join(' + ');
     r.activo = c ? c.activo !== false : true;
   }
+  // Rotación (Diego 16/12/2026): el 20 % de abajo de cada lista (mínimo 1 lugar) se turna entre los platos
+  // que quedan afuera, uno distinto en cada período de envío (por defecto, cada mes). Los de arriba quedan
+  // fijos. Pantalla, mozos y mail usan el mismo período, así que cambian juntos el día del envío.
+  const { rows: [rep] } = await db.query('SELECT frecuencia FROM reparto_config WHERE business_id = $1', [biz]).catch(() => ({ rows: [] }));
+  const turno = turnoDe(rep?.frecuencia);
+  for (const r of rubros) rotar(r, turno);
   const conReceta = rubros.reduce((s, r) => s + r.n, 0);
   return {
     ok: true,
@@ -221,4 +227,38 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   };
 }
 
-module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES, TOPE, TOPE_MAX };
+
+// ── Rotación ─────────────────────────────────────────────────────────────────────────────────────────
+const ROTA = 0.2;
+/** Número de período de envío para hoy (Buenos Aires): cambia cada mes, quincena o semana. */
+function turnoDe(frecuencia = 'mensual', hoy = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(hoy).filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)]));
+  const meses = p.year * 12 + (p.month - 1);
+  if (frecuencia === 'quincenal') return meses * 2 + (p.day >= 16 ? 1 : 0);
+  if (frecuencia === 'semanal') return Math.floor((Date.UTC(p.year, p.month - 1, p.day) / 86400000 + 3) / 7);
+  return meses;
+}
+
+/** Reordena Estrellas y Recomendá para que los primeros `tope` sean los que salen este período. */
+function rotar(r, turno) {
+  const tope = Number(r.tope) || 8;
+  const otros = r.platos.filter((p) => p.excluido || !['estrella', 'empujar'].includes(p.cuadrante));
+  const listas = ['estrella', 'empujar'].map((q) => {
+    const L = r.platos.filter((p) => !p.excluido && p.cuadrante === q);
+    if (L.length <= tope) return L;
+    const k = Math.max(1, Math.round(tope * ROTA));
+    const fijos = L.slice(0, tope - k);
+    const cand = L.slice(tope - k);
+    const elegidos = [];
+    for (let i = 0; i < k; i++) {
+      const p = cand[((turno * k + i) % cand.length + cand.length) % cand.length];
+      if (!elegidos.includes(p)) elegidos.push(p);
+    }
+    for (const p of elegidos) p.rota = true;
+    return [...fijos, ...elegidos, ...cand.filter((p) => !elegidos.includes(p))];
+  });
+  r.platos = [...listas[0], ...listas[1], ...otros];
+}
+
+module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES, TOPE, TOPE_MAX, turnoDe, rotar };

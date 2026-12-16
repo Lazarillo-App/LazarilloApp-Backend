@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-rotacion",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "si una lista tiene menos platos que cumplen, lo dice abajo",
+  "reemplazar": "si una lista tiene menos platos que cumplen, lo dice abajo. **Rotación:** los de arriba quedan fijos y el 20 % de abajo de cada lista (como mínimo 1 lugar, marcado con ↻) se turna entre los platos que quedan afuera, uno distinto en cada envío (por defecto, cada mes). La pantalla, los mozos y el mail cambian juntos el día del envío. Si no hay platos afuera, no rota"
+ }
+]
