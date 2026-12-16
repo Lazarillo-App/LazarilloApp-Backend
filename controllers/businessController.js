@@ -243,6 +243,8 @@ exports.update = async (req, res) => {
         : (BOOL_CONFIG_KEYS.has(key) ? !!incoming[key] : Number(incoming[key]));
     }
   }
+  // Si alguien elige el redondeo, deja de ser el automático (services/redondeoAuto.js no lo vuelve a tocar)
+  if (incoming.redondeo_precios !== undefined) configPatch.redondeo_origen = 'usuario';
   // Rubros de insumo que NO generan la alerta de "sin compra" (ej. Especias, que se
   // compran cada muchos meses). Lista de códigos de rubro (insumos.rubro), como texto.
   if (incoming.alertas_rubros_excluidos !== undefined) {

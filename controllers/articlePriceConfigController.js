@@ -772,6 +772,8 @@ exports.bulkSavePriceConfig = async (req, res, next) => {
       }));
     }
     Promise.all(auditJobs).catch((e) => console.error('[bulkSavePriceConfig] audit log:', e?.message));
+    // Primer aumento con el redondeo automático: aviso en la campanita con acceso a cambiarlo
+    if (updIds.length) require('../services/redondeoAuto').avisarPrimerAumento(pool, bizId);
 
     return res.json({ ok: true, updated: updIds.length, deleted: delIds.length });
   } catch (e) {
