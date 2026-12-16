@@ -199,8 +199,8 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
   const deRubro = new Map(cfg.map((c) => [c.rubro, c]));
   for (const r of rubros) {
     const c = deRubro.get(r.nombre);
-    r.tope = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope) || TOPE));           // Estrellas
-    r.topeRec = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope_rec) || TOPE));  // Recomendá
+    r.tope = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope) || TOPE));
+    r.topeRec = r.tope;  // Un solo tope para Estrellas y Recomendá (Diego 16/12/2026); tope_rec queda sin uso.
     // Nombre que se ve y sale en el mail: el que eligió el dueño o, si tiene rubros juntados, todos.
     r.tituloPropio = !!(c?.titulo && String(c.titulo).trim());
     r.titulo = r.tituloPropio ? String(c.titulo).trim() : [r.nombre, ...(r.juntados || [])].join(' + ');
