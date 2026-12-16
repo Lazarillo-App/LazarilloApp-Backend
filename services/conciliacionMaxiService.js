@@ -90,6 +90,12 @@ async function traer(businessId, sucursal, desde, hasta) {
     if (t.anio < a0 || t.anio > a1) continue;
     ventas.push(...await leer(p.schema, t, p.pdv, 'fecha', desde, hasta));
   }
+  // Comprobantes anulados en Lazarillo (Diego 15/12/2026): no llegan a la conciliación.
+  const anuladosVentas = await require('./ventasAnuladas').comprobantesAnulados(businessId, sucursal);
+  if (anuladosVentas.size) {
+    const { norm } = require('./ventasAnuladas');
+    for (let i = ventas.length - 1; i >= 0; i--) if (anuladosVentas.has(norm(ventas[i].COMPROBANT))) ventas.splice(i, 1);
+  }
   const pagos = [];
   let tablas72 = await tablasDe(p.schema, 'i72_cta_cte_por_comprobante');
   if (!tablas72.length) tablas72 = await tablasDe(p.schema, 'i71_cta_por_comprobante'); // nombre con que lo sube el kit hoy

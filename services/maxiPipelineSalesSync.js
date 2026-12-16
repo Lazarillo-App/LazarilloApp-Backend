@@ -87,6 +87,13 @@ function agruparPorDiaYArticulo(filas) {
 // de esa misma sucursal se va a pisar), sin escribir nada.
 async function prepararPdv(businessId, { pdv, schema, branchId }) {
   const filas = await obtenerFilasI12(pdv, schema);
+  // Comprobantes anulados en Lazarillo (Diego 15/12/2026): se restan sus líneas exactas (detalle
+  // del ticket que sube el kit). Si el detalle no está, no se resta nada (la anulación lo avisa).
+  try {
+    filas.push(...await require('./ventasAnuladas').restasDelRanking(businessId, branchId, pdv, schema));
+  } catch (e) {
+    console.error('[ventas-anuladas] no pude restar del ranking', businessId, pdv, e?.message);
+  }
   const { grupos, sinArticulo } = agruparPorDiaYArticulo(filas);
   const diasUnicos = [...new Set(grupos.map((g) => g.dia))].sort();
 

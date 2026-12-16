@@ -276,6 +276,8 @@ const funcionClientes = requireFuncion('clientes');
 app.use('/api/businesses/:businessId/rrhh', requireFuncion('rrhh'), requireSeccion('rrhh'), rrhhRoutes);
 app.use('/api/businesses/:businessId/gestion', gestionRoutes);
 app.use('/api/businesses/:businessId/conciliacion', funcionAdministracion, require('./routes/conciliacionRoutes'));
+// Anular un comprobante de venta (Diego 15/12/2026): facturación, conciliación y ventas por artículo.
+app.use('/api/businesses/:businessId/ventas-anuladas', require('./routes/ventasAnuladasRoutes'));
 // Mercado Pago: la conexión y los cargos (los usa el Panel) quedan siempre; lo que alimenta la
 // conciliación y los clientes se corta si esas funciones están ocultas.
 app.use('/api/businesses/:businessId/mercadopago', (req, res, next) => {
