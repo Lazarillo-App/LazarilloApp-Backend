@@ -1186,6 +1186,8 @@ exports.pasarTitularidad = async (req, res, next) => {
                     AND ((scope_type = 'organization' AND scope_id = $2)
                       OR (scope_type = 'business' AND scope_id = ANY($3::bigint[])))`,
                 [uid, orgId, ids]);
+            // El acceso viejo (user_businesses) también se va: si no, el local le seguiría figurando como propio.
+            await client.query(`DELETE FROM user_businesses WHERE user_id = $1 AND business_id = ANY($2::bigint[])`, [uid, ids]);
             await client.query(`UPDATE organizations SET soporte_activo = true, updated_at = now() WHERE id = $1`, [orgId]);
         } else if (mia.length) {
             await client.query(
