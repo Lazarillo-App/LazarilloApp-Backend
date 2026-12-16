@@ -1,0 +1,16 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-este-no",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "Dentro de cada grupo, primero los que más plata mueven en el mes.",
+  "reemplazar": "Dentro de cada grupo, primero los que más plata mueven en el mes.\n\n**«Este no».** Si un plato no lo querés ofrecer (se te corta seguido, no te gusta cómo sale), tocalo y elegí **No recomendar**: sale de Estrellas y Recomendá de esta sucursal, también del mail del reparto, y entra el que sigue. Abajo quedan los **Sacados**, para volver a ponerlos con un toque. En la matriz sigue estando."
+ },
+ {
+  "clave": "2026-12-16-reparto-informes-02",
+  "tipo": "cambio",
+  "titulo": "Reparto de informes por sucursal (mail a contactos sin usuario: CM, mozos, gerente)",
+  "nota": "Diego 16/12: «poder yo decir este no y entra el que sigue». Hecho en testing: tabla recomendar_excluidos (migración 201), POST/DELETE /businesses/:id/que-recomendar/excluidos/:articleId; el plato sale de Estrellas/Recomendá y del mail, entra el siguiente; «Sacados» abajo para volver a ponerlo."
+ }
+]
