@@ -11,11 +11,16 @@
 //   · Ventas, tickets, cubiertos y gasto por rubro del Balance (obtenerAnual, el del Panel); el
 //     personal es el rubro 3 («Gastos en personal», RUBRO_GASTOS_EN_PERSONAL_CODIGO).
 //
-// El teórico usa el costo de receta del momento del cierre: por eso se graba enseguida y es el único
-// número que no se puede reconstruir después. Las compras y sobre todo los sueldos llegan tarde (el
-// 15/12 noviembre tenía cargado solo una parte del personal), así que el cierre se vuelve a tomar todos
-// los días durante TODO el mes siguiente y después queda fijo. El relleno hacia atrás (origen 'relleno') guarda Balance y
-// food cost por compras, sin teórico: con el costo de hoy daría un número que nunca existió.
+// Los datos son vivos (Diego 15/12/2026): una compra, un sueldo o una venta se pueden corregir incluso
+// varios meses después. Por eso NADA queda congelado salvo lo que no se puede reconstruir:
+//   · detalle.costoUnit — el costo de receta de cada artículo al cerrar el mes. Se toma UNA vez (el
+//     primer día del mes siguiente) y no se pisa nunca. El teórico de cualquier mes se recalcula con las
+//     unidades de hoy × esos costos: si se corrige una venta, el teórico acompaña.
+//   · al_cierre — los números tal como se vieron el día del cierre, solo para mostrar «cambió desde el
+//     cierre» (nunca se usan como dato vigente).
+// Todo lo demás (ventas, compras, personal, rubros) se recalcula con los datos de hoy: todos los días los
+// últimos 3 meses cerrados y los domingos toda la historia. El relleno hacia atrás (origen 'relleno') no
+// tiene costos guardados, así que no tiene teórico: con el costo de hoy daría un número que nunca existió.
 'use strict';
 
 const pool = require('../config/db');
@@ -166,7 +171,7 @@ function ultimoDia(mes) {
 }
 
 /** Calcula el cierre de un mes ('AAAA-MM') sin grabarlo. */
-async function calcularCierre({ business, organizationId, sucursal = 'todas', mes, conTeorico = true, cat = null, kpis = null }) {
+async function calcularCierre({ business, organizationId, sucursal = 'todas', mes, conTeorico = true, cat = null, kpis = null, costosFijos = null }) {
   const businessId = Number(business.id);
   const p = paramsSucursal(sucursal);
   const from = primerDia(mes);
@@ -194,7 +199,9 @@ async function calcularCierre({ business, organizationId, sucursal = 'todas', me
     importes[id] = (importes[id] || 0) + Number(r.amount || 0);
     unidades[id] = (unidades[id] || 0) + Number(r.qty || 0) + Number(r.stock_qty || 0);
   }
-  const ventas = itemsVentas(cat, importes, unidades, conTeorico);
+  // Con costos guardados del cierre, el teórico usa esos (no los de hoy).
+  const catMes = costosFijos ? { ...cat, costoUnit: costosFijos } : cat;
+  const ventas = itemsVentas(catMes, importes, unidades, conTeorico);
   const itemsCompras = ((comprasRes?.months || []).find((m) => m.mes === mes)?.items || [])
     .filter((i) => Math.abs(i.importe) >= 0.5);
 
@@ -234,23 +241,44 @@ async function calcularCierre({ business, organizationId, sucursal = 'todas', me
   };
 }
 
+// Lo que se recalcula siempre con los datos de hoy.
 const COLS = ['ventas', 'tickets', 'cubiertos', 'gastos', 'rubros', 'personal', 'personal_pct', 'mercaderias',
-  'fc_ventas', 'fc_compras', 'fc_pct', 'fc_teo_pct', 'fc_teo_consumo', 'fc_teo_cobertura', 'kpis', 'detalle'];
-const JSONB = new Set(['rubros', 'kpis', 'detalle']);
+  'fc_ventas', 'fc_compras', 'fc_pct', 'fc_teo_pct', 'fc_teo_consumo', 'fc_teo_cobertura', 'kpis'];
+const JSONB = new Set(['rubros', 'kpis']);
 
-/** Graba (o re-toma) un cierre. Un cierre ya fijo (pasó la revisión) no se pisa. */
+/**
+ * Graba o refresca un mes. `detalle` (costos de receta) y `al_cierre` (la foto del día del cierre)
+ * se escriben solo la primera vez que el mes se cierra con teórico; después no se tocan.
+ * Un 'relleno' nunca pisa un 'cierre'.
+ */
 async function grabar(c, origen) {
-  const vals = COLS.map((k) => (JSONB.has(k) ? JSON.stringify(c[k] ?? (k === 'detalle' ? {} : [])) : c[k]));
-  const ph = COLS.map((k, i) => `$${i + 5}${JSONB.has(k) ? '::jsonb' : ''}`);
+  const vals = COLS.map((k) => (JSONB.has(k) ? JSON.stringify(c[k] ?? []) : c[k]));
+  const ph = COLS.map((k, i) => `$${i + 7}${JSONB.has(k) ? '::jsonb' : ''}`);
   const set = COLS.map((k) => `${k} = EXCLUDED.${k}`).join(', ');
+  const foto = origen === 'cierre'
+    ? { fc_pct: c.fc_pct, fc_teo_pct: c.fc_teo_pct, personal_pct: c.personal_pct, ventas: c.ventas, fc_compras: c.fc_compras, personal: c.personal }
+    : null;
   const { rowCount } = await pool.query(
-    `INSERT INTO cierres_mensuales (business_id, sucursal, mes, origen, ${COLS.join(', ')})
-     VALUES ($1, $2, $3, $4, ${ph.join(', ')})
-     ON CONFLICT (business_id, sucursal, mes) DO UPDATE SET ${set}, origen = EXCLUDED.origen, actualizado_at = NOW()
-     WHERE cierres_mensuales.origen = 'relleno' OR EXCLUDED.origen = 'cierre'`,
-    [c.business_id, c.sucursal, c.mes, origen, ...vals]
+    `INSERT INTO cierres_mensuales (business_id, sucursal, mes, origen, detalle, al_cierre, ${COLS.join(', ')})
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, ${ph.join(', ')})
+     ON CONFLICT (business_id, sucursal, mes) DO UPDATE SET ${set},
+       origen = CASE WHEN cierres_mensuales.origen = 'cierre' THEN 'cierre' ELSE EXCLUDED.origen END,
+       detalle = CASE WHEN cierres_mensuales.detalle ? 'costoUnit' THEN cierres_mensuales.detalle ELSE EXCLUDED.detalle END,
+       al_cierre = COALESCE(cierres_mensuales.al_cierre, EXCLUDED.al_cierre),
+       actualizado_at = NOW()`,
+    [c.business_id, c.sucursal, c.mes, origen, JSON.stringify(c.detalle || {}), foto ? JSON.stringify(foto) : null, ...vals]
   );
   return rowCount > 0;
+}
+
+// Costos de receta guardados al cierre de ese mes (Map id → costo), o null si no hay.
+async function costosGuardados(businessId, sucursal, mes) {
+  const { rows } = await pool.query(
+    `SELECT detalle->'costoUnit' AS cu FROM cierres_mensuales
+      WHERE business_id = $1 AND sucursal = $2 AND mes = $3 AND detalle ? 'costoUnit'`,
+    [businessId, String(sucursal), `${mes}-01`]);
+  if (!rows.length || !rows[0].cu) return null;
+  return new Map(Object.entries(rows[0].cu).map(([k, v]) => [Number(k), Number(v)]));
 }
 
 const hoyAR = () => new Date(Date.now() - 3 * 3600e3);
@@ -276,44 +304,69 @@ async function sucursalesDe(businessId) {
 }
 
 /** Cierre de un negocio para un mes, en todas sus sucursales. */
+/**
+ * Graba o refresca un mes de un negocio, en todas sus sucursales.
+ * origen 'cierre': si el mes todavía no tiene costos guardados, toma los de hoy y los guarda (pasa una
+ * sola vez, el primer día del mes siguiente). 'refresco': recalcula con los datos de hoy y, para el
+ * teórico, con los costos guardados (sin costos guardados, sin teórico). 'relleno': igual que refresco.
+ */
 async function cerrarNegocio(business, mes, { origen = 'cierre', cat = null } = {}) {
-  const conTeorico = origen === 'cierre';
   cat = cat || await catalogo(business);
   const kpis = Array.isArray(business.props?.food_cost_kpis) ? business.props.food_cost_kpis : [];
   const out = [];
   for (const sucursal of await sucursalesDe(business.id)) {
-    const c = await calcularCierre({ business, organizationId: Number(business.organization_id) || null, sucursal, mes, conTeorico, cat, kpis });
-    out.push({ sucursal, grabado: await grabar(c, origen) });
+    const costosFijos = await costosGuardados(business.id, sucursal, mes);
+    const tomaCostos = origen === 'cierre' && !costosFijos;
+    const conTeorico = tomaCostos || !!costosFijos;
+    const c = await calcularCierre({ business, organizationId: Number(business.organization_id) || null, sucursal, mes, conTeorico, cat, kpis, costosFijos });
+    out.push({ sucursal, grabado: await grabar(c, tomaCostos ? 'cierre' : 'relleno') });
   }
   return out;
 }
 
+function mesesEntre(desde, hasta) {
+  const meses = [];
+  let [y, m] = desde.split('-').map(Number);
+  for (;;) {
+    const k = `${y}-${String(m).padStart(2, '0')}`;
+    if (k > hasta) break;
+    meses.push(k);
+    if (m === 12) { y++; m = 1; } else m++;
+  }
+  return meses;
+}
+const mesMenos = (mes, n) => {
+  const [y, m] = mes.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1 - n, 1)).toISOString().slice(0, 7);
+};
+
 /**
- * Corrida diaria: re-toma el cierre del mes anterior (para que entren facturas y sueldos que llegan
- * tarde). Al pasar al mes siguiente ese cierre ya no se toca más. Un negocio que falla no frena a los demás.
+ * Corrida diaria: cierra el mes anterior (la primera vez guarda los costos de receta) y refresca con los
+ * datos de hoy los 2 meses previos; los domingos refresca toda la historia desde ene-2025 (una venta o
+ * una compra se pueden corregir meses después). Un negocio que falla no frena a los demás.
  */
 async function corridaDiaria() {
-  const mes = mesAnterior(hoyAR());
+  const hoy = hoyAR();
+  const mes = mesAnterior(hoy);
+  const desde = hoy.getUTCDay() === 0 ? '2025-01' : mesMenos(mes, 2);
+  const meses = mesesEntre(desde, mes);
   let ok = 0, fallas = 0;
   for (const b of await negociosActivos()) {
-    try { await cerrarNegocio(b, mes); ok++; }
-    catch (e) { fallas++; console.error(`[cierres] negocio ${b.id} ${mes}:`, e.message); }
+    let cat;
+    try { cat = await catalogo(b); } catch (e) { fallas++; console.error(`[cierres] negocio ${b.id}:`, e.message); continue; }
+    for (const m of meses) {
+      try { await cerrarNegocio(b, m, { origen: m === mes ? 'cierre' : 'refresco', cat }); ok++; }
+      catch (e) { fallas++; console.error(`[cierres] negocio ${b.id} ${m}:`, e.message); }
+    }
   }
-  console.log(`[cierres] ${mes}: ${ok} negocios grabados, ${fallas} con error`);
-  return { mes, ok, fallas };
+  console.log(`[cierres] ${desde}→${mes}: ${ok} negocio-mes, ${fallas} con error`);
+  return { desde, mes, ok, fallas };
 }
 
 /** Relleno hacia atrás (una sola vez): desde `desde` hasta el mes anterior al último cerrado, sin teórico. */
 async function rellenar({ desde = '2025-01', hasta = null } = {}) {
   const tope = hasta || mesAnterior(new Date(Date.UTC(hoyAR().getUTCFullYear(), hoyAR().getUTCMonth() - 1, 1)));
-  const meses = [];
-  let [y, m] = desde.split('-').map(Number);
-  for (;;) {
-    const k = `${y}-${String(m).padStart(2, '0')}`;
-    if (k > tope) break;
-    meses.push(k);
-    if (m === 12) { y++; m = 1; } else m++;
-  }
+  const meses = mesesEntre(desde, tope);
   let ok = 0, fallas = 0;
   for (const b of await negociosActivos()) {
     let cat;
@@ -331,10 +384,10 @@ async function rellenar({ desde = '2025-01', hasta = null } = {}) {
 async function listar({ businessId, sucursal = 'todas', limite = 36 }) {
   const { rows } = await pool.query(
     `SELECT to_char(mes, 'YYYY-MM') AS mes, origen, ventas, tickets, cubiertos, gastos, personal, personal_pct,
-            mercaderias, fc_ventas, fc_compras, fc_pct, fc_teo_pct, fc_teo_cobertura, kpis, rubros, grabado_at, actualizado_at
+            mercaderias, fc_ventas, fc_compras, fc_pct, fc_teo_pct, fc_teo_cobertura, kpis, rubros, al_cierre, grabado_at, actualizado_at
        FROM cierres_mensuales WHERE business_id = $1 AND sucursal = $2 ORDER BY mes DESC LIMIT $3`,
     [businessId, String(sucursal), limite]);
   return rows;
 }
 
-module.exports = { mesAnterior, negociosActivos, calcularCierre, cerrarNegocio, corridaDiaria, rellenar, listar, _espejo: { resolver, itemsDe, foodCost, foodCostTeorico } };
+module.exports = { costosGuardados, mesAnterior, negociosActivos, calcularCierre, cerrarNegocio, corridaDiaria, rellenar, listar, _espejo: { resolver, itemsDe, foodCost, foodCostTeorico } };
