@@ -11,16 +11,12 @@
 //   · Ventas, tickets, cubiertos y gasto por rubro del Balance (obtenerAnual, el del Panel); el
 //     personal es el rubro 3 («Gastos en personal», RUBRO_GASTOS_EN_PERSONAL_CODIGO).
 //
-// Los datos son vivos (Diego 15/12/2026): una compra, un sueldo o una venta se pueden corregir incluso
-// varios meses después. Por eso NADA queda congelado salvo lo que no se puede reconstruir:
-//   · detalle.costoUnit — el costo de receta de cada artículo al cerrar el mes. Se toma UNA vez (el
-//     primer día del mes siguiente) y no se pisa nunca. El teórico de cualquier mes se recalcula con las
-//     unidades de hoy × esos costos: si se corrige una venta, el teórico acompaña.
-//   · al_cierre — los números tal como se vieron el día del cierre, solo para mostrar «cambió desde el
-//     cierre» (nunca se usan como dato vigente).
-// Todo lo demás (ventas, compras, personal, rubros) se recalcula con los datos de hoy: todos los días los
-// últimos 3 meses cerrados y los domingos toda la historia. El relleno hacia atrás (origen 'relleno') no
-// tiene costos guardados, así que no tiene teórico: con el costo de hoy daría un número que nunca existió.
+// Nada queda fijo (Diego 16/12/2026: «cada vez que cambia pisa todo. Nada estático; si cambio el food
+// cost de hace 4 años lo pisa y chau»). La tabla es una copia calculada: todas las noches se recalcula
+// TODA la historia con los datos de hoy, y ?calcular= da el número al instante.
+// El teórico de un mes usa el costo de receta A PRECIOS DE ESE MES: el costo de hoy de cada línea de la
+// receta × (precio del insumo en ese mes ÷ su precio de hoy), bajando por los elaborados. Así una factura
+// cargada tarde también mueve el teórico del mes al que pertenece. Ver costosDelMes().
 'use strict';
 
 const pool = require('../config/db');
@@ -125,7 +121,94 @@ async function catalogo(business) {
       : Number(a?.costo) || 0;
     if (c > 0) costoUnit.set(id, c);
   }
-  return { tree, agrupacionDe: (id) => porArt.get(Number(id)) || 'Sin agrupación', costoUnit };
+  return { tree, agrupacionDe: (id) => porArt.get(Number(id)) || 'Sin agrupación', costoUnit, historia: await historiaPrecios(businessId) };
+}
+
+// ───────────────────────── costo de receta a precios de un mes ─────────────────────────
+// Recetas de la organización (líneas con su costo de hoy) y precio por unidad de cada insumo, mes a mes
+// (importe ÷ cantidad de todas las compras de la organización en ese mes).
+async function historiaPrecios(businessId) {
+  const { getOrgBizIds } = require('./costoRecetaService');
+  const org = await getOrgBizIds(businessId, pool);
+  const [{ rows: recetas }, { rows: lineas }, { rows: precios }] = await Promise.all([
+    pool.query(`SELECT id, article_id, insumo_id, business_id FROM recetas WHERE business_id = ANY($1::int[]) AND active = TRUE`, [org]),
+    pool.query(`SELECT ri.receta_id, ri.insumo_id, ri.article_ref_id,
+                       COALESCE(ri.cantidad, 0) * COALESCE(ri.costo_unitario, 0) AS costo
+                  FROM receta_items ri JOIN recetas r ON r.id = ri.receta_id
+                 WHERE r.business_id = ANY($1::int[]) AND r.active = TRUE AND ri.tipo_costo IS DISTINCT FROM 'nulo'`, [org]),
+    pool.query(`SELECT insumo_id, to_char(fecha, 'YYYY-MM') AS mes, SUM(precio_total) / NULLIF(SUM(cantidad), 0) AS p
+                  FROM purchase_items
+                 WHERE business_id = ANY($1::int[]) AND insumo_id IS NOT NULL AND cantidad > 0 AND precio_total > 0
+                 GROUP BY 1, 2`, [org]),
+  ]);
+  const porReceta = new Map();
+  for (const l of lineas) {
+    const k = Number(l.receta_id);
+    if (!porReceta.has(k)) porReceta.set(k, []);
+    porReceta.get(k).push({ insumo: l.insumo_id != null ? Number(l.insumo_id) : null, articulo: l.article_ref_id != null ? Number(l.article_ref_id) : null, costo: Number(l.costo) || 0 });
+  }
+  // Receta de cada artículo y de cada elaborado: la del mismo negocio gana sobre las de la organización.
+  const recetaDeArt = new Map(), recetaDeIns = new Map();
+  const orden = [...recetas].sort((a, b) => (Number(a.business_id) === businessId ? 1 : 0) - (Number(b.business_id) === businessId ? 1 : 0));
+  for (const r of orden) {
+    if (!porReceta.has(Number(r.id))) continue;
+    if (r.article_id != null) recetaDeArt.set(Number(r.article_id), Number(r.id));
+    if (r.insumo_id != null) recetaDeIns.set(Number(r.insumo_id), Number(r.id));
+  }
+  const serie = new Map();   // insumo → [[mes, precio]] ordenado
+  for (const r of precios) {
+    const id = Number(r.insumo_id), p = Number(r.p);
+    if (!(p > 0)) continue;
+    if (!serie.has(id)) serie.set(id, []);
+    serie.get(id).push([r.mes, p]);
+  }
+  for (const v of serie.values()) v.sort((a, b) => a[0].localeCompare(b[0]));
+  return { porReceta, recetaDeArt, recetaDeIns, serie };
+}
+
+// Precio del insumo en `mes`: el de ese mes; si no compró, el último anterior; si todavía no lo
+// compraba, el primero que hubo. «Hoy» = el último mes con compras.
+function precioEn(serie, mes) {
+  if (!serie?.length) return null;
+  let p = serie[0][1];
+  for (const [m, v] of serie) { if (m > mes) break; p = v; }
+  return p;
+}
+
+// Factor de un mes para una receta: Σ costo_hoy × (precio del mes ÷ precio de hoy) ÷ Σ costo_hoy.
+// Los elaborados y los artículos de una promo bajan a su propia receta. El salto de un insumo se acota
+// a ×4 / ÷4 (un cambio de presentación no puede multiplicar el costo de un plato).
+function factorDelMes(h, mes) {
+  const memo = new Map();
+  const deReceta = (recId, prof = 0) => {
+    if (memo.has(recId)) return memo.get(recId);
+    memo.set(recId, 1);
+    let base = 0, mesTot = 0;
+    for (const l of h.porReceta.get(recId) || []) {
+      if (!(l.costo > 0)) continue;
+      let f = 1;
+      if (l.articulo != null && h.recetaDeArt.has(l.articulo) && prof < 8) f = deReceta(h.recetaDeArt.get(l.articulo), prof + 1);
+      else if (l.insumo != null && h.recetaDeIns.has(l.insumo) && prof < 8) f = deReceta(h.recetaDeIns.get(l.insumo), prof + 1);
+      else if (l.insumo != null) {
+        const s = h.serie.get(l.insumo);
+        const pm = precioEn(s, mes), ph = s?.length ? s[s.length - 1][1] : null;
+        if (pm > 0 && ph > 0) f = Math.min(4, Math.max(0.25, pm / ph));
+      }
+      base += l.costo; mesTot += l.costo * f;
+    }
+    const r = base > 0 ? mesTot / base : 1;
+    memo.set(recId, r);
+    return r;
+  };
+  return (articleId) => (h.recetaDeArt.has(articleId) ? deReceta(h.recetaDeArt.get(articleId)) : 1);
+}
+
+// Costo unitario de cada artículo a precios de `mes` (el de hoy × el factor de su receta).
+function costosDelMes(cat, mes) {
+  const factor = factorDelMes(cat.historia, mes);
+  const out = new Map();
+  for (const [id, c] of cat.costoUnit) out.set(id, c * factor(id));
+  return out;
 }
 
 // Espejo de recorrerArbol (useFoodCostKpi.js).
@@ -171,7 +254,7 @@ function ultimoDia(mes) {
 }
 
 /** Calcula el cierre de un mes ('AAAA-MM') sin grabarlo. */
-async function calcularCierre({ business, organizationId, sucursal = 'todas', mes, conTeorico = true, cat = null, kpis = null, costosFijos = null }) {
+async function calcularCierre({ business, organizationId, sucursal = 'todas', mes, cat = null, kpis = null }) {
   const businessId = Number(business.id);
   const p = paramsSucursal(sucursal);
   const from = primerDia(mes);
@@ -199,9 +282,8 @@ async function calcularCierre({ business, organizationId, sucursal = 'todas', me
     importes[id] = (importes[id] || 0) + Number(r.amount || 0);
     unidades[id] = (unidades[id] || 0) + Number(r.qty || 0) + Number(r.stock_qty || 0);
   }
-  // Con costos guardados del cierre, el teórico usa esos (no los de hoy).
-  const catMes = costosFijos ? { ...cat, costoUnit: costosFijos } : cat;
-  const ventas = itemsVentas(catMes, importes, unidades, conTeorico);
+  // Teórico con el costo de receta a precios de ESE mes.
+  const ventas = itemsVentas({ ...cat, costoUnit: costosDelMes(cat, mes) }, importes, unidades, true);
   const itemsCompras = ((comprasRes?.months || []).find((m) => m.mes === mes)?.items || [])
     .filter((i) => Math.abs(i.importe) >= 0.5);
 
@@ -231,54 +313,30 @@ async function calcularCierre({ business, organizationId, sucursal = 'todas', me
     fc_ventas: configurado ? general.ventas : null,
     fc_compras: configurado ? general.compras : null,
     fc_pct: configurado && general.ventas ? general.pct : null,
-    fc_teo_pct: configurado && conTeorico ? (general.teorico?.pct ?? null) : null,
-    fc_teo_consumo: configurado && conTeorico ? (general.teorico?.consumo ?? null) : null,
-    fc_teo_cobertura: configurado && conTeorico ? (general.teorico?.cobertura ?? null) : null,
-    kpis: configurado ? kpisRes.map((k) => (conTeorico ? k : { ...k, teorico: null })) : [],
-    detalle: conTeorico
-      ? { costoUnit: Object.fromEntries(ventas.filter((v) => v.costoUnit > 0).map((v) => [v.id, Math.round(v.costoUnit * 100) / 100])) }
-      : {},
+    fc_teo_pct: configurado ? (general.teorico?.pct ?? null) : null,
+    fc_teo_consumo: configurado ? (general.teorico?.consumo ?? null) : null,
+    fc_teo_cobertura: configurado ? (general.teorico?.cobertura ?? null) : null,
+    kpis: configurado ? kpisRes : [],
+    detalle: { costoUnit: Object.fromEntries(ventas.filter((v) => v.costoUnit > 0).map((v) => [v.id, Math.round(v.costoUnit * 100) / 100])) },
   };
 }
 
-// Lo que se recalcula siempre con los datos de hoy.
 const COLS = ['ventas', 'tickets', 'cubiertos', 'gastos', 'rubros', 'personal', 'personal_pct', 'mercaderias',
-  'fc_ventas', 'fc_compras', 'fc_pct', 'fc_teo_pct', 'fc_teo_consumo', 'fc_teo_cobertura', 'kpis'];
-const JSONB = new Set(['rubros', 'kpis']);
+  'fc_ventas', 'fc_compras', 'fc_pct', 'fc_teo_pct', 'fc_teo_consumo', 'fc_teo_cobertura', 'kpis', 'detalle'];
+const JSONB = new Set(['rubros', 'kpis', 'detalle']);
 
-/**
- * Graba o refresca un mes. `detalle` (costos de receta) y `al_cierre` (la foto del día del cierre)
- * se escriben solo la primera vez que el mes se cierra con teórico; después no se tocan.
- * Un 'relleno' nunca pisa un 'cierre'.
- */
-async function grabar(c, origen) {
-  const vals = COLS.map((k) => (JSONB.has(k) ? JSON.stringify(c[k] ?? []) : c[k]));
-  const ph = COLS.map((k, i) => `$${i + 7}${JSONB.has(k) ? '::jsonb' : ''}`);
+/** Graba un mes pisando lo que hubiera (nada es fijo). */
+async function grabar(c) {
+  const vals = COLS.map((k) => (JSONB.has(k) ? JSON.stringify(c[k] ?? (k === 'detalle' ? {} : [])) : c[k]));
+  const ph = COLS.map((k, i) => `$${i + 4}${JSONB.has(k) ? '::jsonb' : ''}`);
   const set = COLS.map((k) => `${k} = EXCLUDED.${k}`).join(', ');
-  const foto = origen === 'cierre'
-    ? { fc_pct: c.fc_pct, fc_teo_pct: c.fc_teo_pct, personal_pct: c.personal_pct, ventas: c.ventas, fc_compras: c.fc_compras, personal: c.personal }
-    : null;
-  const { rowCount } = await pool.query(
-    `INSERT INTO cierres_mensuales (business_id, sucursal, mes, origen, detalle, al_cierre, ${COLS.join(', ')})
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, ${ph.join(', ')})
-     ON CONFLICT (business_id, sucursal, mes) DO UPDATE SET ${set},
-       origen = CASE WHEN cierres_mensuales.origen = 'cierre' THEN 'cierre' ELSE EXCLUDED.origen END,
-       detalle = CASE WHEN cierres_mensuales.detalle ? 'costoUnit' THEN cierres_mensuales.detalle ELSE EXCLUDED.detalle END,
-       al_cierre = COALESCE(cierres_mensuales.al_cierre, EXCLUDED.al_cierre),
-       actualizado_at = NOW()`,
-    [c.business_id, c.sucursal, c.mes, origen, JSON.stringify(c.detalle || {}), foto ? JSON.stringify(foto) : null, ...vals]
+  await pool.query(
+    `INSERT INTO cierres_mensuales (business_id, sucursal, mes, origen, ${COLS.join(', ')})
+     VALUES ($1, $2, $3, 'calculado', ${ph.join(', ')})
+     ON CONFLICT (business_id, sucursal, mes) DO UPDATE SET ${set}, origen = 'calculado', al_cierre = NULL, actualizado_at = NOW()`,
+    [c.business_id, c.sucursal, c.mes, ...vals]
   );
-  return rowCount > 0;
-}
-
-// Costos de receta guardados al cierre de ese mes (Map id → costo), o null si no hay.
-async function costosGuardados(businessId, sucursal, mes) {
-  const { rows } = await pool.query(
-    `SELECT detalle->'costoUnit' AS cu FROM cierres_mensuales
-      WHERE business_id = $1 AND sucursal = $2 AND mes = $3 AND detalle ? 'costoUnit'`,
-    [businessId, String(sucursal), `${mes}-01`]);
-  if (!rows.length || !rows[0].cu) return null;
-  return new Map(Object.entries(rows[0].cu).map(([k, v]) => [Number(k), Number(v)]));
+  return true;
 }
 
 const hoyAR = () => new Date(Date.now() - 3 * 3600e3);
@@ -303,23 +361,14 @@ async function sucursalesDe(businessId) {
   return rows.length ? ['todas', 'principal', ...rows.map((r) => String(r.id))] : ['todas'];
 }
 
-/** Cierre de un negocio para un mes, en todas sus sucursales. */
-/**
- * Graba o refresca un mes de un negocio, en todas sus sucursales.
- * origen 'cierre': si el mes todavía no tiene costos guardados, toma los de hoy y los guarda (pasa una
- * sola vez, el primer día del mes siguiente). 'refresco': recalcula con los datos de hoy y, para el
- * teórico, con los costos guardados (sin costos guardados, sin teórico). 'relleno': igual que refresco.
- */
-async function cerrarNegocio(business, mes, { origen = 'cierre', cat = null } = {}) {
+/** Recalcula y graba un mes de un negocio, en todas sus sucursales. */
+async function cerrarNegocio(business, mes, { cat = null } = {}) {
   cat = cat || await catalogo(business);
   const kpis = Array.isArray(business.props?.food_cost_kpis) ? business.props.food_cost_kpis : [];
   const out = [];
   for (const sucursal of await sucursalesDe(business.id)) {
-    const costosFijos = await costosGuardados(business.id, sucursal, mes);
-    const tomaCostos = origen === 'cierre' && !costosFijos;
-    const conTeorico = tomaCostos || !!costosFijos;
-    const c = await calcularCierre({ business, organizationId: Number(business.organization_id) || null, sucursal, mes, conTeorico, cat, kpis, costosFijos });
-    out.push({ sucursal, grabado: await grabar(c, tomaCostos ? 'cierre' : 'relleno') });
+    const c = await calcularCierre({ business, organizationId: Number(business.organization_id) || null, sucursal, mes, cat, kpis });
+    out.push({ sucursal, grabado: await grabar(c) });
   }
   return out;
 }
@@ -341,42 +390,27 @@ const mesMenos = (mes, n) => {
 };
 
 /**
- * Corrida diaria: cierra el mes anterior (la primera vez guarda los costos de receta) y refresca con los
- * datos de hoy los 2 meses previos; los domingos refresca toda la historia desde ene-2025 (una venta o
- * una compra se pueden corregir meses después). Un negocio que falla no frena a los demás.
+ * Corrida diaria: recalcula TODA la historia desde ene-2025 hasta el mes anterior con los datos de hoy
+ * y pisa lo grabado. Un negocio que falla no frena a los demás.
  */
-async function corridaDiaria() {
-  const hoy = hoyAR();
-  const mes = mesAnterior(hoy);
-  const desde = hoy.getUTCDay() === 0 ? '2025-01' : mesMenos(mes, 2);
-  const meses = mesesEntre(desde, mes);
-  let ok = 0, fallas = 0;
-  for (const b of await negociosActivos()) {
-    let cat;
-    try { cat = await catalogo(b); } catch (e) { fallas++; console.error(`[cierres] negocio ${b.id}:`, e.message); continue; }
-    for (const m of meses) {
-      try { await cerrarNegocio(b, m, { origen: m === mes ? 'cierre' : 'refresco', cat }); ok++; }
-      catch (e) { fallas++; console.error(`[cierres] negocio ${b.id} ${m}:`, e.message); }
-    }
-  }
-  console.log(`[cierres] ${desde}→${mes}: ${ok} negocio-mes, ${fallas} con error`);
-  return { desde, mes, ok, fallas };
+async function corridaDiaria({ desde = '2025-01' } = {}) {
+  return rellenar({ desde });
 }
 
-/** Relleno hacia atrás (una sola vez): desde `desde` hasta el mes anterior al último cerrado, sin teórico. */
+/** Recalcula y graba desde `desde` hasta `hasta` (por defecto, el mes anterior). */
 async function rellenar({ desde = '2025-01', hasta = null } = {}) {
-  const tope = hasta || mesAnterior(new Date(Date.UTC(hoyAR().getUTCFullYear(), hoyAR().getUTCMonth() - 1, 1)));
+  const tope = hasta || mesAnterior(hoyAR());
   const meses = mesesEntre(desde, tope);
   let ok = 0, fallas = 0;
   for (const b of await negociosActivos()) {
     let cat;
     try { cat = await catalogo(b); } catch (e) { fallas++; console.error(`[cierres] relleno ${b.id}:`, e.message); continue; }
     for (const mes of meses) {
-      try { await cerrarNegocio(b, mes, { origen: 'relleno', cat }); ok++; }
+      try { await cerrarNegocio(b, mes, { cat }); ok++; }
       catch (e) { fallas++; console.error(`[cierres] relleno ${b.id} ${mes}:`, e.message); }
     }
   }
-  console.log(`[cierres] relleno ${desde}→${tope}: ${ok} negocio-mes, ${fallas} con error`);
+  console.log(`[cierres] ${desde}→${tope}: ${ok} negocio-mes, ${fallas} con error`);
   return { ok, fallas };
 }
 
@@ -384,10 +418,10 @@ async function rellenar({ desde = '2025-01', hasta = null } = {}) {
 async function listar({ businessId, sucursal = 'todas', limite = 36 }) {
   const { rows } = await pool.query(
     `SELECT to_char(mes, 'YYYY-MM') AS mes, origen, ventas, tickets, cubiertos, gastos, personal, personal_pct,
-            mercaderias, fc_ventas, fc_compras, fc_pct, fc_teo_pct, fc_teo_cobertura, kpis, rubros, al_cierre, grabado_at, actualizado_at
+            mercaderias, fc_ventas, fc_compras, fc_pct, fc_teo_pct, fc_teo_cobertura, kpis, rubros, actualizado_at
        FROM cierres_mensuales WHERE business_id = $1 AND sucursal = $2 ORDER BY mes DESC LIMIT $3`,
     [businessId, String(sucursal), limite]);
   return rows;
 }
 
-module.exports = { costosGuardados, mesAnterior, negociosActivos, calcularCierre, cerrarNegocio, corridaDiaria, rellenar, listar, _espejo: { resolver, itemsDe, foodCost, foodCostTeorico } };
+module.exports = { mesAnterior, negociosActivos, calcularCierre, cerrarNegocio, corridaDiaria, rellenar, listar, _espejo: { resolver, itemsDe, foodCost, foodCostTeorico }, _historia: { precioEn, factorDelMes } };

@@ -346,8 +346,8 @@ function startServiciosCron() {
 }
 
 /**
- * Cierres mensuales (Diego 15/12/2026, #229): todos los días cierra el mes anterior y refresca con
- * los datos de hoy los meses previos (los domingos, toda la historia) — services/cierresMensuales.js.
+ * Cierres mensuales (Diego 15-16/12/2026, #229): todas las noches recalcula TODA la historia con los
+ * datos de hoy y pisa lo grabado (nada es fijo) — services/cierresMensuales.js.
  * - CIERRES_CRON=1 / 0 → fuerza encenderlo / apagarlo. Sin la variable, corre donde corre la
  *   ingesta de gestion (un solo servicio: testing y producción comparten la base).
  * - CRON_CIERRES_SCHEDULE → default "40 7 * * *" (después de las ingestas de la madrugada).
