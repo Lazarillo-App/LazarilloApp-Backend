@@ -228,7 +228,7 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
 }
 
 
-// ── Rotación ─────────────────────────────────────────────────────────────────────────────────────────
+// ── Rotación ─────────────────────────────────────────────────────────────────────────────────
 const ROTA = 0.2;
 /** Número de período de envío para hoy (Buenos Aires): cambia cada mes, quincena o semana. */
 function turnoDe(frecuencia = 'mensual', hoy = new Date()) {
