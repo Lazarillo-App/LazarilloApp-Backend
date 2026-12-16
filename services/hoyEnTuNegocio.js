@@ -243,16 +243,38 @@ async function avisosDe(businessId, db = pool) {
     db.query('SELECT article_id, fc::float8 AS fc FROM hoy_recetas_ok WHERE business_id = $1', [biz])
       .catch(() => ({ rows: [] })), // si la migración 194 todavía no corrió, ninguna confirmada
     // «A revisar» de Artículos como UN aviso con la cantidad (aviso 6): mismo criterio que la vista
-    // (utils/articuloGruposEspeciales.js del front): costo de la receta (o el del POS) contra el precio.
+    // (utils/articuloGruposEspeciales.js del front): costo de la receta (o el del POS) contra el precio
+    // efectivo (manual en article_price_config / app_articles si existe, si no el del POS), excluyendo
+    // discontinuados tanto en `articulos` como en `app_articles_ids`.
     db.query(
-      `WITH disc AS (SELECT (e->>'id')::bigint AS id FROM agrupaciones ag, jsonb_array_elements(ag.articulos) e
-                      WHERE ag.business_id = $1 AND ag.nombre ~* '^\\s*(dis|des)continuad'),
+      `WITH disc AS (
+              SELECT (e->>'id')::bigint AS id
+                FROM agrupaciones ag, jsonb_array_elements(ag.articulos) e
+               WHERE ag.business_id = $1 AND ag.nombre ~* '^\\s*(dis|des)continuad'
+                 AND jsonb_typeof(ag.articulos) = 'array' AND (e->>'id') ~ '^-?\\d+$'
+              UNION
+              SELECT x::bigint AS id
+                FROM agrupaciones ag, jsonb_array_elements_text(ag.app_articles_ids) x
+               WHERE ag.business_id = $1 AND ag.nombre ~* '^\\s*(dis|des)continuad'
+                 AND jsonb_typeof(ag.app_articles_ids) = 'array' AND x ~ '^-?\\d+$'
+            ),
             v AS (SELECT article_id, sum(amount) AS m FROM sales_daily_items
                    WHERE business_id = $1 AND day > current_date - 30 GROUP BY 1 HAVING sum(amount) > 0),
-            a AS (SELECT ma.articulo_id, ma.precio::float8 AS precio, v.m AS ventas,
+            a AS (SELECT ma.articulo_id,
+                         COALESCE(
+                           NULLIF(apc.precio_manual, 0),
+                           CASE WHEN ma.articulo_id < 0 THEN NULLIF(aa.price, 0) END,
+                           ma.precio
+                         )::float8 AS precio,
+                         v.m AS ventas,
                          COALESCE(NULLIF(CASE WHEN r.porciones > 1 THEN r.costo_total / r.porciones ELSE r.costo_total END, 0),
                                   ma.costo)::float8 AS costo
                     FROM maxi_articles ma
+                    LEFT JOIN article_price_config apc
+                      ON apc.business_id = ma.business_id AND apc.scope = 'articulo'
+                     AND apc.scope_id = ma.articulo_id::text
+                    LEFT JOIN app_articles aa
+                      ON aa.business_id = ma.business_id AND aa.id = ma.articulo_id AND ma.articulo_id < 0
                     LEFT JOIN LATERAL (SELECT costo_total, porciones FROM recetas
                                         WHERE business_id = ma.business_id AND article_id = ma.articulo_id AND active
                                         ORDER BY id DESC LIMIT 1) r ON true
