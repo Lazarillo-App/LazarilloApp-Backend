@@ -245,9 +245,21 @@ async function armarMail(businessId, { prueba = false } = {}) {
   const descs = new Map();
   if (ids.length) {
     const { rows } = await pool.query(
-      `SELECT articulo_id, COALESCE(NULLIF(TRIM(descripcion), ''), NULLIF(TRIM(raw->>'descripc'), '')) AS d
+      `SELECT articulo_id, NULLIF(TRIM(descripcion), '') AS propia, COALESCE(NULLIF(TRIM(descripcion), ''), NULLIF(TRIM(raw->>'descripc'), '')) AS d
          FROM maxi_articles WHERE business_id = $1 AND articulo_id = ANY($2::int[])`, [biz, ids]);
     for (const r of rows) if (r.d) descs.set(Number(r.articulo_id), r.d);
+    // La del POS que guarda el sync perdió los acentos: si el negocio tiene réplica, manda la de la réplica
+    // (igual que la ficha del artículo). La propia de Lazarillo gana siempre.
+    try {
+      const schema = require('./maxiPdvMap').schemaDeNegocio(biz);
+      if (schema && /^[a-z0-9_]+$/.test(schema)) {
+        const propias = new Set(rows.filter((r) => r.propia).map((r) => Number(r.articulo_id)));
+        const { rows: rep } = await pool.query(
+          `SELECT TRIM(codigo::text) AS c, TRIM(descripcion::text) AS d FROM "${schema}".m6_listado_de_articulos
+            WHERE TRIM(codigo::text) = ANY($1::text[]) AND NULLIF(TRIM(descripcion::text), '') IS NOT NULL`, [ids.map(String)]);
+        for (const r of rep) if (!propias.has(Number(r.c))) descs.set(Number(r.c), r.d);
+      }
+    } catch (_) { /* sin réplica: queda la del sync */ }
   }
   let secciones = 0; let platos = 0;
   // Solo los rubros que se recomiendan (staff:true ya los filtra) y hasta el tope de cada uno.
