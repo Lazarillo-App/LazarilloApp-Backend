@@ -1,0 +1,8 @@
+[
+  {
+    "clave": "2026-12-16-guia-tooltips",
+    "tipo": "guia_parche",
+    "buscar": "\nManual y paso a paso: toda función nueva",
+    "reemplazar": "\nTodo botón dice qué hace (Diego 16/12/2026: «los botones no tienen tooltip y a\nveces cuesta saber qué hace»): todo botón, ícono, chip o pestaña que hace algo\nlleva su tooltip, en toda la app.\n· Corto y en criollo, con el verbo: «Editar el espacio», «Agregar un espacio»,\n  «Maximizar», «Exportar la imagen para WhatsApp». Si está deshabilitado, dice\n  por qué («Próximamente», «Primero elegí una sucursal»).\n· Los que son solo un ícono (✎ ⚙ ⤢ + ✕ ⋯ 📅 ‹ ›) lo llevan siempre, sin excepción.\n· Se usa el Tooltip de MUI (o title donde no hay MUI), con el mismo texto como\n  aria-label en los que son solo ícono.\n· En el celular no hay «pasar el mouse»: la acción tiene que entenderse sola\n  (texto en el botón o en el menú ⋯).\n· Cada vez que se toca una pantalla, se le ponen a todos sus botones que no lo\n  tengan; las que no se tocan quedan anotadas en Pendientes.\n\nManual y paso a paso: toda función nueva"
+  }
+]
