@@ -57,6 +57,30 @@ router.get('/:businessId/que-recomendar', requireFuncion('recomendar'), async (r
   } catch (e) { next(e); }
 });
 
+// POST / DELETE /api/businesses/:businessId/que-recomendar/excluidos/:articleId
+// «Este no» (Diego 16/12/2026): sacar un plato de Estrellas/Recomendá de esta sucursal (entra el que sigue)
+// o volver a ponerlo. Solo dueño/admin.
+const excluir = (sacar) => async (req, res, next) => {
+  try {
+    const businessId = Number(req.params.businessId);
+    const articleId = Number(req.params.articleId);
+    if (!Number.isFinite(articleId)) return res.status(400).json({ ok: false, error: 'articulo_invalido' });
+    const pool = require('../config/db');
+    const r = sacar
+      ? await pool.query(`INSERT INTO recomendar_excluidos (business_id, article_id, user_id) VALUES ($1, $2, $3)
+                           ON CONFLICT DO NOTHING`, [businessId, articleId, req.user?.id ?? null])
+      : await pool.query('DELETE FROM recomendar_excluidos WHERE business_id = $1 AND article_id = $2', [businessId, articleId]);
+    if (r.rowCount) {
+      const { rows: [a] } = await pool.query('SELECT nombre FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2', [businessId, articleId]);
+      avisarAbm(req, { businessId, type: 'recomendar_excluido',
+        title: `${sacar ? 'Sacado de Qué recomendar' : 'Vuelve a Qué recomendar'}: ${a?.nombre || `artículo ${articleId}`}` });
+    }
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+};
+router.post('/:businessId/que-recomendar/excluidos/:articleId', requireFuncion('recomendar'), blockStaffWrite, excluir(true));
+router.delete('/:businessId/que-recomendar/excluidos/:articleId', requireFuncion('recomendar'), blockStaffWrite, excluir(false));
+
 // ── Reparto por mail de «Qué recomendar» (Diego 16/12/2026) ─────────────────────────────────────
 // Un solo reparto por sucursal para mozos, gerente y marketing; contactos sin usuario; programado
 // (por defecto mensual, el día 1). Ver services/reparto.js. Solo dueño/admin (el Staff no lo ve).

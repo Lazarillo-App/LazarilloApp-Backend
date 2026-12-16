@@ -179,6 +179,11 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
        FROM sales_daily_items WHERE business_id = $1 AND day > current_date - $2::int AND qty > 0`, [biz, DIAS]);
   const precioPrincipal = await precioPrincipalDe(biz, db);
   const rubros = clasificar(rows, { precioPrincipal });
+  // «Este no» (Diego 16/12/2026): los platos que el dueño sacó no se ofrecen ni van al mail; entra el que
+  // sigue. Siguen contando para los cortes (la mediana no se mueve) y en la matriz del dueño.
+  const { rows: exc } = await db.query('SELECT article_id FROM recomendar_excluidos WHERE business_id = $1', [biz]);
+  const sacados = new Set(exc.map((r) => Number(r.article_id)));
+  for (const r of rubros) for (const p of r.platos) if (sacados.has(p.articleId)) p.excluido = true;
   const conReceta = rubros.reduce((s, r) => s + r.n, 0);
   return {
     ok: true,
@@ -188,7 +193,7 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
     vendidos: tot?.vendidos || 0,
     clasificados: conReceta,
     conImportes: !staff,
-    rubros: staff ? sinImportes(rubros) : rubros,
+    rubros: staff ? sinImportes(rubros).map((r) => ({ ...r, platos: r.platos.filter((p) => !p.excluido) })) : rubros,
   };
 }
 
