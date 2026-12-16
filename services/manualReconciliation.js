@@ -1,6 +1,7 @@
 'use strict';
 
 const pool = require('../config/db');
+const { codigoPosDe, candidatosIdDesdeCodigoPos } = require('../utils/codigoPosArticulo');
 
 /**
  * Servicio de reconciliación entre artículos manuales (id negativo) y
@@ -50,7 +51,7 @@ function matchKey({ nombre, categoria, subrubro }) {
  */
 async function findMatches(client, bizId) {
   const { rows } = await client.query(
-    `SELECT ma.articulo_id, ma.nombre, ma.categoria, ma.subrubro, ma.precio,
+    `SELECT ma.articulo_id, ma.nombre, ma.categoria, ma.subrubro, ma.precio, ma.origen, ma.raw,
             aa.props->>'codigo_externo' AS codigo_externo,
             (aa.props ? 'desvinculado_de') AS desvinculado
        FROM maxi_articles ma
@@ -61,7 +62,8 @@ async function findMatches(client, bizId) {
 
   const manuals = [];
   const positivesByKey = new Map();
-  const positivesByCodigo = new Map(); // "código Maxi" (= articulo_id positivo) → fila
+  const positivesByCodigo = new Map(); // "código POS" (interno o corto de Cucina/Waitry/Wona) → fila
+  const positivesByCodigoPos = new Map();
 
   for (const r of rows) {
     const id = Number(r.articulo_id);
@@ -72,13 +74,17 @@ async function findMatches(client, bizId) {
       if (!positivesByKey.has(k)) positivesByKey.set(k, []);
       positivesByKey.get(k).push(r);
       positivesByCodigo.set(String(id), r);
+      const codPos = codigoPosDe(id, r.raw, r.origen);
+      if (codPos && codPos !== String(id)) {
+        positivesByCodigoPos.set(codPos, r);
+      }
     }
   }
 
   return manuals.map(m => {
     const codigo = String(m.codigo_externo || '').trim();
     if (codigo) {
-      const exacto = positivesByCodigo.get(codigo);
+      const exacto = positivesByCodigoPos.get(codigo) || positivesByCodigo.get(codigo);
       return { manual: m, candidates: exacto ? [exacto] : [] };
     }
     // Desvinculado a mano (Diego 08/12/2026): solo se vuelve a vincular cargándole un código.
@@ -103,15 +109,23 @@ async function findMatches(client, bizId) {
 // Lo usan la vinculación (manual → POS) y el cambio o deshacer de un vínculo (Diego 08/12/2026).
 async function moverReferencias(client, bizId, manualId, maxiId) {
   // 1) recetas — UNIQUE (article_id, business_id)
-  await client.query(
-    `DELETE FROM recetas WHERE article_id = $1 AND business_id = $2`,
-    [maxiId, bizId]
+  //    Solo pisamos la receta del destino si el origen realmente tiene receta;
+  //    si el origen no tiene y el destino ya tenía una cargada, la conservamos.
+  const { rows: origenReceta } = await client.query(
+    `SELECT 1 FROM recetas WHERE article_id = $1 AND business_id = $2 LIMIT 1`,
+    [manualId, bizId]
   );
-  await client.query(
-    `UPDATE recetas SET article_id = $1
-      WHERE article_id = $2 AND business_id = $3`,
-    [maxiId, manualId, bizId]
-  );
+  if (origenReceta.length) {
+    await client.query(
+      `DELETE FROM recetas WHERE article_id = $1 AND business_id = $2`,
+      [maxiId, bizId]
+    );
+    await client.query(
+      `UPDATE recetas SET article_id = $1
+        WHERE article_id = $2 AND business_id = $3`,
+      [maxiId, manualId, bizId]
+    );
+  }
 
   // 2) article_link_members — UNIQUE (link_group_id, article_id)
   //    Si el positivo ya está en algún grupo donde está el manual, dejamos
@@ -147,16 +161,24 @@ async function moverReferencias(client, bizId, manualId, maxiId) {
   );
 
   // 4) article_price_config — PK (business_id, scope, scope_id), scope_id TEXT
-  await client.query(
-    `DELETE FROM article_price_config
-      WHERE business_id = $1 AND scope = 'articulo' AND scope_id = $2`,
-    [bizId, String(maxiId)]
+  //    Igual que recetas: solo pisamos el precio del destino si el origen tenía config propia.
+  const { rows: origenPrecio } = await client.query(
+    `SELECT 1 FROM article_price_config
+      WHERE business_id = $1 AND scope = 'articulo' AND scope_id = $2 LIMIT 1`,
+    [bizId, String(manualId)]
   );
-  await client.query(
-    `UPDATE article_price_config SET scope_id = $1
-      WHERE business_id = $2 AND scope = 'articulo' AND scope_id = $3`,
-    [String(maxiId), bizId, String(manualId)]
-  );
+  if (origenPrecio.length) {
+    await client.query(
+      `DELETE FROM article_price_config
+        WHERE business_id = $1 AND scope = 'articulo' AND scope_id = $2`,
+      [bizId, String(maxiId)]
+    );
+    await client.query(
+      `UPDATE article_price_config SET scope_id = $1
+        WHERE business_id = $2 AND scope = 'articulo' AND scope_id = $3`,
+      [String(maxiId), bizId, String(manualId)]
+    );
+  }
 
   // 5) agrupaciones.app_articles_ids (jsonb array de ints, legacy)
   //    Iteramos en JS para mantener la query simple y evitar duplicados.
@@ -221,6 +243,27 @@ async function moverReferencias(client, bizId, manualId, maxiId) {
     );
   }
 
+  // 6d) Referencias secundarias que apuntan al artículo (promos que usan este artículo como
+  //     ingrediente, propuestas de receta y tareas de producción de eventos): se actualizan
+  //     sin romper la transacción si alguna tabla/columna todavía no existe en un entorno de test.
+  await client.query('SAVEPOINT sp_mover_refs_extra').catch(() => {});
+  try {
+    await client.query(
+      `UPDATE receta_items ri
+          SET article_ref_id = $1
+         FROM recetas r
+        WHERE ri.receta_id = r.id AND r.business_id = $2 AND ri.article_ref_id = $3`,
+      [maxiId, bizId, manualId]
+    );
+    await client.query(
+      `UPDATE produccion_tareas SET articulo_id = $1
+        WHERE business_id = $2 AND articulo_id = $3`,
+      [maxiId, bizId, manualId]
+    );
+    await client.query('RELEASE SAVEPOINT sp_mover_refs_extra').catch(() => {});
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT sp_mover_refs_extra').catch(() => {});
+  }
 }
 
 async function applyReconciliation(client, bizId, manualId, maxiId) {
@@ -433,13 +476,22 @@ async function devolverAlPos(client, bizId, posId) {
 
 function errorVinculo(msg, status = 409) { const e = new Error(msg); e.status = status; return e; }
 
-async function cambiarVinculo(client, bizId, posId, nuevoId) {
+async function cambiarVinculo(client, bizId, posId, nuevoCodigo) {
   const v = await vinculoDe(client, bizId, posId);
   if (!v) throw errorVinculo('Este artículo no viene de una vinculación: su código es el del POS.');
-  if (!Number.isFinite(nuevoId) || nuevoId <= 0 || nuevoId === posId) throw errorVinculo('Código del POS inválido', 400);
+  const candidatos = candidatosIdDesdeCodigoPos(nuevoCodigo);
+  if (!candidatos.length) throw errorVinculo('Código del POS inválido', 400);
   const { rows: [nuevo] } = await client.query(
-    `SELECT articulo_id, nombre, precio FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2`, [bizId, nuevoId]);
-  if (!nuevo) throw errorVinculo(`El código ${nuevoId} todavía no llegó del POS.`);
+    `SELECT articulo_id, nombre, precio
+       FROM maxi_articles
+      WHERE business_id = $1 AND articulo_id = ANY($2::bigint[])
+      ORDER BY CASE WHEN origen IN ('cucina', 'waitry', 'wona') THEN 0 ELSE 1 END, articulo_id ASC
+      LIMIT 1`,
+    [bizId, candidatos]
+  );
+  if (!nuevo) throw errorVinculo(`El código ${nuevoCodigo} todavía no llegó del POS.`);
+  const nuevoId = Number(nuevo.articulo_id);
+  if (nuevoId === posId) throw errorVinculo('Código del POS inválido', 400);
   const { rows: ocupado } = await client.query(
     `SELECT 1 FROM recetas WHERE business_id = $1 AND article_id = $2
      UNION ALL SELECT 1 FROM manual_reconciliations

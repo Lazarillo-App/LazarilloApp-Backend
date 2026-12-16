@@ -3232,14 +3232,18 @@ exports.mermasAplicar = async (req, res) => {
     const factor = pesoFinal > 0 ? pesoInicial / pesoFinal : 1;
 
     const orgBizIds = await getOrgBizIds(bizId, client);
+    const filtroRecetasSql = recetaIdsFiltro ? 'AND r.id = ANY($4::bigint[])' : '';
+    const paramsItems = recetaIdsFiltro
+      ? [insumoId, orgBizIds, mermaId, recetaIdsFiltro]
+      : [insumoId, orgBizIds, mermaId];
     const { rows: itemsAfectados } = await client.query(
       `SELECT ri.id, ri.receta_id
          FROM receta_items ri
          JOIN recetas r ON r.id = ri.receta_id
         WHERE ri.insumo_id = $1 AND r.business_id = ANY($2) AND r.active = TRUE
           AND ri.merma_id IS DISTINCT FROM $3
-          AND ($4::int[] IS NULL OR r.id = ANY($4))`,
-      [insumoId, orgBizIds, mermaId, recetaIdsFiltro]
+          ${filtroRecetasSql}`,
+      paramsItems
     );
 
     if (itemsAfectados.length === 0) {
@@ -3900,13 +3904,17 @@ exports.reemplazarInsumo = async (req, res) => {
     const negocios = bizIds.length ? bizIds : [bizId];
 
     // Recetas de TODOS los negocios de la org donde aparece el insumo viejo
+    const filtroRecetasSql = recetaIdsFiltro ? 'AND r.id = ANY($3::bigint[])' : '';
+    const paramsItems = recetaIdsFiltro
+      ? [viejoId, negocios, recetaIdsFiltro]
+      : [viejoId, negocios];
     const { rows: itemsAfectados } = await client.query(
       `SELECT ri.id, ri.receta_id, ri.cantidad, ri.unidad, r.business_id
          FROM receta_items ri
          JOIN recetas r ON r.id = ri.receta_id
         WHERE ri.insumo_id = $1 AND r.business_id = ANY($2) AND r.active = TRUE
-          AND ($3::int[] IS NULL OR r.id = ANY($3))`,
-      [viejoId, negocios, recetaIdsFiltro]
+          ${filtroRecetasSql}`,
+      paramsItems
     );
 
     if (itemsAfectados.length === 0) {
@@ -3915,6 +3923,7 @@ exports.reemplazarInsumo = async (req, res) => {
     }
 
     // Reemplazar en cada item: insumo_id nuevo, costo_unitario recalculado, merma default del nuevo
+    const mermaIdsNuevo = mermaDefaultId != null ? [Number(mermaDefaultId)] : null;
     for (const it of itemsAfectados) {
       // Convertir el precio del nuevo insumo (en su unidad base) a la unidad del item
       const unidadItem = String(it.unidad || unidadBaseNuevo || 'u').toLowerCase().trim();
@@ -3923,10 +3932,10 @@ exports.reemplazarInsumo = async (req, res) => {
       await client.query(
         `UPDATE receta_items
             SET insumo_id = $1, costo_unitario = $2, merma_id = $3,
-                merma_ids = CASE WHEN $3::int IS NULL THEN NULL ELSE ARRAY[$3::int] END,
+                merma_ids = $4,
                 updated_at = NOW()
-          WHERE id = $4`,
-        [nuevoId, Number(costoUnit.toFixed(4)), mermaDefaultId, it.id]
+          WHERE id = $5`,
+        [nuevoId, Number(costoUnit.toFixed(4)), mermaDefaultId, mermaIdsNuevo, it.id]
       );
     }
 
