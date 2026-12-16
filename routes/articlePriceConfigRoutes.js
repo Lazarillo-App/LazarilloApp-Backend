@@ -90,22 +90,32 @@ router.put('/:businessId/que-recomendar/rubros', requireFuncion('recomendar'), b
     if (!rubro) return res.status(400).json({ ok: false, error: 'rubro_invalido' });
     const { TOPE, TOPE_MAX } = require('../services/queRecomendar');
     const pool = require('../config/db');
-    const { rows: [antes] } = await pool.query('SELECT tope, activo FROM recomendar_rubros WHERE business_id = $1 AND rubro = $2', [businessId, rubro]);
+    const { rows: [antes] } = await pool.query('SELECT tope, activo, junto_a FROM recomendar_rubros WHERE business_id = $1 AND rubro = $2', [businessId, rubro]);
     const tope = req.body?.tope != null ? Math.min(TOPE_MAX, Math.max(1, Number(req.body.tope) || TOPE)) : (antes?.tope ?? null);
     const activo = req.body?.activo != null ? !!req.body.activo : (antes ? antes.activo : true);
+    // «Juntar con» (Diego 16/12/2026): junto_a = rubro destino; null = separar.
+    let juntoA = antes?.junto_a ?? null;
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'junto_a')) {
+      const d = req.body.junto_a == null ? null : String(req.body.junto_a).trim().slice(0, 120);
+      juntoA = d && d !== rubro ? d : null;
+    }
     await pool.query(
-      `INSERT INTO recomendar_rubros (business_id, rubro, tope, activo, updated_by, updated_at) VALUES ($1, $2, $3, $4, $5, NOW())
-       ON CONFLICT (business_id, rubro) DO UPDATE SET tope = EXCLUDED.tope, activo = EXCLUDED.activo,
+      `INSERT INTO recomendar_rubros (business_id, rubro, tope, activo, junto_a, updated_by, updated_at) VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       ON CONFLICT (business_id, rubro) DO UPDATE SET tope = EXCLUDED.tope, activo = EXCLUDED.activo, junto_a = EXCLUDED.junto_a,
          updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-      [businessId, rubro, tope, activo, req.user?.id ?? null]);
+      [businessId, rubro, tope, activo, juntoA, req.user?.id ?? null]);
+    // Si se junta X con Y, lo que estaba juntado con X pasa a Y (sin cadenas).
+    if (juntoA) await pool.query('UPDATE recomendar_rubros SET junto_a = $3 WHERE business_id = $1 AND junto_a = $2', [businessId, rubro, juntoA]);
     const activoAntes = antes ? antes.activo : true;
     const topeAntes = antes?.tope ?? TOPE;
-    if (activoAntes !== activo) {
+    if ((antes?.junto_a ?? null) !== juntoA) {
+      avisarAbm(req, { businessId, type: 'recomendar_rubro', title: juntoA ? `Qué recomendar: ${rubro} se junta con ${juntoA}` : `Qué recomendar: ${rubro} vuelve a ir solo` });
+    } else if (activoAntes !== activo) {
       avisarAbm(req, { businessId, type: 'recomendar_rubro', title: `Qué recomendar: ${rubro} ${activo ? 'vuelve a recomendarse' : 'deja de recomendarse'}` });
     } else if ((tope ?? TOPE) !== topeAntes) {
       avisarAbm(req, { businessId, type: 'recomendar_rubro', title: `Qué recomendar: ${rubro}, hasta ${topeAntes} → ${tope} por grupo`, clave: `recomendar_tope_${businessId}_${rubro}` });
     }
-    res.json({ ok: true, rubro, tope: tope ?? TOPE, activo });
+    res.json({ ok: true, rubro, tope: tope ?? TOPE, activo, junto_a: juntoA });
   } catch (e) { next(e); }
 });
 
