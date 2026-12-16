@@ -1,0 +1,25 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-reparto",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "quien-ve-que",
+  "buscar": "sin el costo no se puede saber cuánto deja un plato.",
+  "reemplazar": "sin el costo no se puede saber cuánto deja un plato.\n\n**Reparto por mail.** El dueño y los administradores, desde la ⚙ de arriba, arman el reparto de la sucursal: los contactos (mozos, gerente, marketing) no necesitan usuario en Lazarillo y todos reciben el mismo mail, con las Estrellas y los Recomendá de cada tipo y la descripción de cada plato, sin precios. Se programa con **Mandarlo solo**: por defecto todos los meses, el día 1 (se puede cambiar a cada 15 días o todas las semanas). **Probar** lo manda ya mismo a ese contacto, para ver cómo llega; **Ver el mail** lo abre en otra pestaña. Cada envío queda registrado y, si ese mail después crea una cuenta, el contacto queda unido."
+ },
+ {
+  "clave": "2026-12-16-manual-qr-staff-dos-grupos",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "quien-ve-que",
+  "buscar": "ve los cuatro grupos y los ingredientes",
+  "reemplazar": "ve los dos grupos y los ingredientes"
+ },
+ {
+  "clave": "2026-12-16-reparto-informes-01",
+  "tipo": "cambio",
+  "titulo": "Reparto de informes por sucursal (mail a contactos sin usuario: CM, mozos, gerente)",
+  "estado": "en_curso",
+  "nota": "Claude 16/12: etapa 1 en testing — contactos de reparto por sucursal + programación (por defecto mensual, día 1; Diego: «envío mensual no, se programa») + «Probar» y «Ver el mail», en la ⚙ de Qué recomendar. Tablas reparto_contactos / reparto_config / reparto_envios (migración 200), services/reparto.js, reloj diario 09:10 (REPARTO_CRON, solo en el servicio de la ingesta). Sale de Lazarillo «<negocio> vía Lazarillo» con el logo del negocio. Falta: vista para gerente con «Revisar el menú» (#235) y contactos con más de una sucursal."
+ }
+]
