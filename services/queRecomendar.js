@@ -82,14 +82,16 @@ const medianaDe = (xs) => {
  * Clasifica las filas de un negocio. Puro (sin base) para poder probarlo.
  * filas: [{ article_id, nombre, rubro, subrubro, u, m, costo, ingredientes }]
  */
-function clasificar(filas = [], { precioPrincipal = 0 } = {}) {
+function clasificar(filas = [], { precioPrincipal = 0, juntos = new Map() } = {}) {
   const porRubro = new Map();
   for (const f of filas) {
     const u = Number(f.u) || 0; const m = Number(f.m) || 0; const costo = Number(f.costo) || 0;
     if (u <= 0 || m <= 0 || costo <= 0) continue;
     const tipo = tipoDe(f.subrubro, f.rubro);
     if (tipo === 'afuera') continue;
-    const rubro = tipo ? NOMBRE_TIPO[tipo] : (f.rubro || 'Sin rubro').trim();
+    const propio = tipo ? NOMBRE_TIPO[tipo] : (f.rubro || 'Sin rubro').trim();
+    // Rubros juntados por el dueño: se comparan y se muestran juntos, bajo el rubro elegido.
+    const rubro = juntos.get(propio) || propio;
     const precio = m / u;
     const { comensales, sugerido } = comensalesDe({ cargados: f.comensales, tipo, precio: Number(f.precio_lista) || precio, precioPrincipal });
     const p = { articleId: Number(f.article_id), nombre: f.nombre, subrubro: f.subrubro || null, unidades: Math.round(u),
@@ -181,14 +183,19 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
     `SELECT count(DISTINCT article_id)::int AS vendidos, (current_date - $2::int + 1)::text AS desde, current_date::text AS hasta
        FROM sales_daily_items WHERE business_id = $1 AND day > current_date - $2::int AND qty > 0`, [biz, DIAS]);
   const precioPrincipal = await precioPrincipalDe(biz, db);
-  const rubros = clasificar(rows, { precioPrincipal });
+  // Por rubro: tope de platos por grupo, si se recomienda y con qué rubro se junta (Diego 16/12/2026).
+  const { rows: cfg } = await db.query('SELECT rubro, tope, activo, junto_a FROM recomendar_rubros WHERE business_id = $1', [biz]);
+  const juntos = new Map();
+  for (const c of cfg) if (c.junto_a && c.junto_a !== c.rubro) juntos.set(c.rubro, c.junto_a);
+  // Sin cadenas: si el destino también está juntado, va al destino final.
+  for (const [k, v] of juntos) { let d = v; const vistos = new Set([k]); while (juntos.has(d) && !vistos.has(d)) { vistos.add(d); d = juntos.get(d); } juntos.set(k, d); }
+  const rubros = clasificar(rows, { precioPrincipal, juntos });
+  for (const r of rubros) r.juntados = [...juntos].filter(([, d]) => d === r.nombre).map(([k]) => k);
   // «Este no» (Diego 16/12/2026): los platos que el dueño sacó no se ofrecen ni van al mail; entra el que
   // sigue. Siguen contando para los cortes (la mediana no se mueve) y en la matriz del dueño.
   const { rows: exc } = await db.query('SELECT article_id FROM recomendar_excluidos WHERE business_id = $1', [biz]);
   const sacados = new Set(exc.map((r) => Number(r.article_id)));
   for (const r of rubros) for (const p of r.platos) if (sacados.has(p.articleId)) p.excluido = true;
-  // Por rubro: tope de platos por grupo y si se recomienda (Diego 16/12/2026).
-  const { rows: cfg } = await db.query('SELECT rubro, tope, activo FROM recomendar_rubros WHERE business_id = $1', [biz]);
   const deRubro = new Map(cfg.map((c) => [c.rubro, c]));
   for (const r of rubros) {
     const c = deRubro.get(r.nombre);

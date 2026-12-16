@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-juntar",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "Vale por sucursal. **✉ Mail y prueba**",
+  "reemplazar": "Con **⇄ Juntar con…** dos rubros se comparan y se muestran como uno (por ejemplo, Acompañamientos dentro de Entradas y picoteo); **Separar** los vuelve a dejar solos. Vale por sucursal. **✉ Mail y prueba**"
+ }
+]
