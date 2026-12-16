@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-15-manual-anular-comprobante",
+  "tipo": "manual_seccion",
+  "capitulo": "conciliacion-bancaria",
+  "seccion": "conciliar",
+  "buscar": "Para traerlo de vuelta, hacé lo mismo desde allá.",
+  "reemplazar": "Para traerlo de vuelta, hacé lo mismo desde allá.\n- Si un ticket **no existió** (la misma cancha cargada dos veces, un error de carga), tildalo solo y tocá **Anular comprobante…**: te muestra qué se baja y te pide el motivo. Sale de la **facturación** (Panel, Resultados, Detalle de ventas, tickets y cubiertos), de la **conciliación** y de las **ventas por artículo** (Artículos, food cost, ranking). El POS no se toca. Queda en la campanita y en **Comprobantes anulados**, arriba de la conciliación, donde lo podés **deshacer**."
+ }
+]
