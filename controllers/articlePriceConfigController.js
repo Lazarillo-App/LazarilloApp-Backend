@@ -237,6 +237,7 @@ exports.savePriceConfig = async (req, res, next) => {
     // Los precioManual individuales NO se tocan (son precios $, no % objetivo).
     if (scope === 'global') {
       await client.query('BEGIN');
+
       if (pisarTodo) {
         // Eliminar objetivo_pct de TODOS los registros del negocio
         // pero conservar los que solo tienen precio_manual (no borrar ese campo)
