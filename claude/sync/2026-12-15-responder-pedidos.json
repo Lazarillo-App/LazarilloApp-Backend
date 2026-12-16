@@ -1,0 +1,8 @@
+[
+ {
+  "clave": "2026-12-15-guia-responder-pedidos",
+  "tipo": "guia_parche",
+  "buscar": "· Al cerrar, junto con la memoria: repaso de la lista.\n",
+  "reemplazar": "· Al cerrar, junto con la memoria: repaso de la lista.\n· Pendiente que viene de un pedido (Diego 15/12/2026: «cuando el pendiente es\n  un pedido de alguien, se le responde por el chat interno al resolverlo con la\n  solución»): al resolverlo se le contesta a quien lo pidió en el chat del\n  pedido (Panel super › Pedidos › Responder, no nota interna), con la solución\n  en criollo: qué se hizo, dónde lo ve y qué tiene que hacer él, si algo.\n  Recién ahí el pedido pasa a «Resuelto» y la tarea a «Hecha» con la nota del\n  PR. Si se resuelve en parte, se le cuenta qué falta.\n"
+ }
+]
