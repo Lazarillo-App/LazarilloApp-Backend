@@ -1135,7 +1135,13 @@ exports.pasarTitularidad = async (req, res, next) => {
         const uid = Number(req.user?.id);
         const businessId = Number(req.body?.businessId);
         const nuevo = Number(req.body?.userId);
-        const yoQuedo = req.body?.yoQuedo === 'admin' ? 'admin' : 'owner';
+        let yoQuedo = req.body?.yoQuedo === 'admin' ? 'admin' : req.body?.yoQuedo === 'soporte' ? 'soporte' : 'owner';
+        // 'soporte' (Diego 15/12/2026, alta de un local para un cliente): solo un super usuario.
+        // Deja la cuenta sin acceso propio y entra por Soporte Lazarillo (organizations.soporte_activo).
+        if (yoQuedo === 'soporte') {
+            const { rows: su } = await pool.query(`SELECT es_superusuario FROM app_users WHERE id = $1`, [uid]);
+            if (su[0]?.es_superusuario !== true) return res.status(403).json({ ok: false, error: 'solo_superusuario' });
+        }
         if (!businessId || !nuevo || nuevo === uid) return res.status(400).json({ ok: false, error: 'invalid_fields' });
 
         const { rows: biz } = await pool.query(`SELECT id, owner_id, organization_id FROM app_businesses WHERE id = $1`, [businessId]);
@@ -1151,6 +1157,8 @@ exports.pasarTitularidad = async (req, res, next) => {
             [orgId || businessId, uid]
         );
         const ids = negocios.map((r) => Number(r.id));
+        // Soporte necesita una organización (por ahí entra el super usuario); sin ella queda como Dueño.
+        if (yoQuedo === 'soporte' && !orgId) yoQuedo = 'owner';
         // El nuevo titular tiene que ser Dueño en todos.
         for (const id of ids) {
             const { rows: r } = await pool.query(
@@ -1170,7 +1178,16 @@ exports.pasarTitularidad = async (req, res, next) => {
         const { rows: mia } = await client.query(
             `SELECT id FROM user_assignments WHERE user_id = $1 AND scope_type = $2 AND scope_id = $3 AND revoked_at IS NULL LIMIT 1`,
             [uid, scopeType, scopeId]);
-        if (mia.length) {
+        if (yoQuedo === 'soporte') {
+            // Sin acceso propio en la cuenta (el cliente no lo ve en su Equipo) y con soporte prendido.
+            await client.query(
+                `UPDATE user_assignments SET revoked_at = NOW(), updated_at = NOW()
+                  WHERE user_id = $1 AND revoked_at IS NULL
+                    AND ((scope_type = 'organization' AND scope_id = $2)
+                      OR (scope_type = 'business' AND scope_id = ANY($3::bigint[])))`,
+                [uid, orgId, ids]);
+            await client.query(`UPDATE organizations SET soporte_activo = true, updated_at = now() WHERE id = $1`, [orgId]);
+        } else if (mia.length) {
             await client.query(
                 `UPDATE user_assignments SET role = $1, custom_role_id = NULL, subrol = NULL, sector_ids = NULL, permissions = '{}'::jsonb, updated_at = NOW() WHERE id = $2`,
                 [yoQuedo, mia[0].id]);
