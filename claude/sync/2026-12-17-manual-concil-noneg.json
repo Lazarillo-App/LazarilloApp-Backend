@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-17-manual-concil-noneg",
+    "tipo": "manual_seccion",
+    "capitulo": "conciliacion-bancaria",
+    "seccion": "conciliar",
+    "buscar": "- Si un ticket **no existió**",
+    "reemplazar": "- Si entró al banco plata que **no es del negocio** (un depósito propio, una transferencia personal), tildala y tocá **No es del negocio**: sale de pendientes y de los totales. Se deshace tocándola en Conciliadas › **Desarmar**.\n- La cuenta corriente del día va en dos grupos, agrupados por cliente: **Deudas nuevas** (lo que se fue a cuenta corriente y sigue impago) y **Deudas saldadas** (lo que se cobró ese día con medios bancarios, de tickets viejos o del mismo día). Con **Cuentas corrientes** abrís la cuenta de cualquier cliente sin tener que tocarlo; también está en Clientes.\n- Si un ticket **no existió**"
+  }
+]
