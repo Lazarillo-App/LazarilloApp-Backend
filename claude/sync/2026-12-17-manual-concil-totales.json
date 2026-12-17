@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-17-manual-concil-totales",
+    "tipo": "manual_seccion",
+    "capitulo": "conciliacion-bancaria",
+    "seccion": "conciliar",
+    "buscar": "- A la izquierda, tus **facturas y cobranzas**;",
+    "reemplazar": "- Cada día arranca por los **Totales del día**: lo que dice tu POS contra lo que entró, por medio de pago (transferencias y QR, posnet, cobros de cuenta corriente y **efectivo**). El efectivo se compara con lo que se contó al cerrar la caja: cargalo en su fila. Si el total del día cierra, el día queda **cerrado por total** (verde con **Σ✓** en la tira) sin ir ticket por ticket; lo que no cierra, tocá **Ver ticket por ticket**.\n- A la izquierda, tus **facturas y cobranzas**;"
+  }
+]
