@@ -997,7 +997,7 @@ async function listarSemanas(req, res) {
   try {
     const { rows } = await pool.query(
       `SELECT id, espacio_id AS "espacioId", semana,
-              to_char(fecha_inicio,'YYYY-MM-DD') AS "fechaInicio"
+              to_char(fecha_inicio,'YYYY-MM-DD') AS "fechaInicio", estado, origen
        FROM rrhh_semanas WHERE business_id=$1 ORDER BY semana, espacio_id`,
       [req.businessId]
     );
@@ -1125,7 +1125,7 @@ async function borrarLicencia(req, res) {
 
 async function leerSemana(bizId, espacioId, semana) {
   const sem = await pool.query(
-    `SELECT id, to_char(fecha_inicio,'YYYY-MM-DD') AS "fechaInicio"
+    `SELECT id, to_char(fecha_inicio,'YYYY-MM-DD') AS "fechaInicio", estado, origen
      FROM rrhh_semanas WHERE business_id=$1 AND espacio_id=$2 AND semana=$3`,
     [bizId, espacioId, semana]
   );
@@ -1164,6 +1164,8 @@ async function leerSemana(bizId, espacioId, semana) {
     espacioId,
     semana,
     fechaInicio: sem.rows[0].fechaInicio,
+    estado: sem.rows[0].estado || 'armada',
+    origen: sem.rows[0].origen || null,
     turnos: [...porTurno.entries()].map(([turnoId, fs]) => ({ turnoId, filas: fs })),
   };
 }
@@ -1193,12 +1195,15 @@ async function getSemana(req, res) {
  */
 async function putSemana(req, res) {
   const bizId = req.businessId;
-  let semanaNueva = false; let espacioNombre = '';
+  let semanaNueva = false; let espacioNombre = ''; let confirmada = false;
   const semana = asInt(req.params.semana);
   const b = req.body || {};
   const espacioId = asInt(b.espacioId);
   const fechaInicio = String(b.fechaInicio || '').slice(0, 10);
   const turnos = Array.isArray(b.turnos) ? b.turnos : [];
+  // Semana BORRADOR (17/12/2026): solo la precarga automática manda 'borrador'; cualquier guardado de una persona la arma.
+  const estado = b.estado === 'borrador' ? 'borrador' : 'armada';
+  const origen = estado === 'borrador' ? (asInt(b.origen) || null) : null;
   if (!semana || !espacioId || !/^\d{4}-\d{2}-\d{2}$/.test(fechaInicio)) {
     return res.status(400).json({ ok: false, error: 'payload_invalido' });
   }
@@ -1236,15 +1241,16 @@ async function putSemana(req, res) {
     }
 
     const up = await client.query(
-      `INSERT INTO rrhh_semanas (business_id, espacio_id, semana, fecha_inicio)
-       VALUES ($1,$2,$3,$4)
+      `INSERT INTO rrhh_semanas (business_id, espacio_id, semana, fecha_inicio, estado, origen)
+       VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (business_id, espacio_id, semana)
-         DO UPDATE SET fecha_inicio = EXCLUDED.fecha_inicio
-       RETURNING id, (xmax = 0) AS nueva`,
-      [bizId, espacioId, semana, fechaInicio]
+         DO UPDATE SET fecha_inicio = EXCLUDED.fecha_inicio, estado = EXCLUDED.estado, origen = EXCLUDED.origen
+       RETURNING id, (xmax = 0) AS nueva, (SELECT estado FROM rrhh_semanas WHERE business_id=$1 AND espacio_id=$2 AND semana=$3) AS "estadoAntes"`,
+      [bizId, espacioId, semana, fechaInicio, estado, origen]
     );
     const semanaId = up.rows[0].id;
     semanaNueva = !!up.rows[0].nueva;
+    confirmada = up.rows[0].estadoAntes === 'borrador' && estado === 'armada';
     espacioNombre = esp[0]?.nombre || '';
 
     await client.query('DELETE FROM rrhh_filas WHERE semana_id=$1', [semanaId]);
@@ -1304,7 +1310,7 @@ async function putSemana(req, res) {
     // el autoguardado manda la semana entera cada pocos segundos: un solo aviso por persona,
     // espacio y semana cada 30 minutos (se renueva, no se repite)
     avisarRrhh(req, 'rrhh_cronograma',
-      `${semanaNueva ? 'Semana creada' : 'Cronograma editado'}: ${espacioNombre} · semana ${nro}`,
+      `${estado === 'borrador' ? 'Semana precargada (borrador)' : confirmada ? 'Semana confirmada' : semanaNueva ? 'Semana creada' : 'Cronograma editado'}: ${espacioNombre} · semana ${nro}`,
       `${totalCeldas} ${totalCeldas === 1 ? 'turno cargado' : 'turnos cargados'} · desde ${ddmmaaaa(fechaInicio)}`,
       { espacioId, semana },
       { clave: `rrhh_crono:${bizId}:${espacioId}:${semana}:${req.user?.id || 0}` });
