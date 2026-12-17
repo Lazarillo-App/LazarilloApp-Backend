@@ -97,7 +97,7 @@ describe("dos métodos y elección por error", () => {
     expect(r3.proyecciones.dias_mes).toBeCloseTo(r3.proyecciones.semanas, 6);
   });
 
-  it("con 3+ meses cerrados guardados manda lo guardado y elige el que menos erró", () => {
+  it("con 3+ meses cerrados guardados mide con lo guardado, pero se usa siempre el único", () => {
     const todo = serie("2025-09-01", "2026-10-31");
     const reales = { 7: sumaMes(todo, "2026-07"), 8: sumaMes(todo, "2026-08"), 9: sumaMes(todo, "2026-09") };
     const g = [7, 8, 9].flatMap((mes) => [
@@ -108,9 +108,10 @@ describe("dos métodos y elección por error", () => {
     const r = proyectarMes(todo.filter((d) => d.fecha <= "2026-10-21"), "2026-10-21", g);
     expect(r.backtest?.fuente).toBe("guardadas");
     expect(r.backtest?.meses).toBe(3);
-    expect(r.metodo).toBe("dias_mes");
+    expect(r.metodo).toBe("unico");
     expect(r.backtest?.errores.semanas).toBeCloseTo(0.1, 6);
-    expect(r.backtest?.errorMetodo).toBeCloseTo(0.02, 6);
+    expect(r.backtest?.errores.dias_mes).toBeCloseTo(0.02, 6);
+    expect(r.backtest?.errorMetodo).toBeCloseTo(0.05, 6);
     // Con menos de 3 meses guardados sigue mandando el backtest.
     const r2 = proyectarMes(todo.filter((d) => d.fecha <= "2026-10-21"), "2026-10-21", g.filter((x) => x.mes !== 7));
     expect(r2.backtest?.fuente).toBe("backtest");
@@ -146,7 +147,7 @@ describe("método único (estacionalidad)", () => {
     expect(Math.abs(r.proyecciones.unico - real) / real).toBeLessThan(0.05);
   });
 
-  it("se elige por backtest el que menos erró y con historia es el único", () => {
+  it("se usa el único y con historia es el que menos erra", () => {
     const r = proyectarMes(d, "2026-07-05");
     expect(r.metodo).toBe("unico");
     expect(r.backtest.errores.unico).toBeLessThanOrEqual(r.backtest.errores.semanas);
