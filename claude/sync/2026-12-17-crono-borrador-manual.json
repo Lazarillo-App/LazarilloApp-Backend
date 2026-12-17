@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-17-manual-crono-borrador",
+    "tipo": "manual_seccion",
+    "capitulo": "cronogramas",
+    "seccion": "la-semana",
+    "buscar": "cuántos días y horas trabaja en la semana y en el mes, y sus **francos**.",
+    "reemplazar": "cuántos días y horas trabaja en la semana y en el mes, y sus **francos**.\n\n**Semana borrador.** Si entrás a una semana que todavía no armó nadie, Lazarillo la **precarga** con la semana anterior y la marca **BORRADOR**: las celdas se ven rayadas en amarillo y en el calendario 📅 esa semana aparece con borde punteado. Antes de revisar quién trabaja, te pregunta si esa semana hay algo especial que mueva las ventas (un evento, un feriado, un día que cierran) y te muestra lo que ya sabe. Apenas tocás algo, o con **Confirmar semana** si está bien así, deja de ser borrador. Si querés exportarla siendo borrador, la ventana de la imagen te avisa."
+  }
+]
