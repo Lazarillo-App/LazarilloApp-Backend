@@ -4,7 +4,7 @@
 // dentro de su misma transacción, pasando el client.
 
 const pool = require('../config/db');
-const { factorConversion, canonicalUnit } = require('./unidades');
+const { factorConversion, canonicalUnit, tamanoUnidad } = require('./unidades');
 
 /**
  * Recalcula y PERSISTE costo_total, costo_unitario y costo_total_con_merma
@@ -340,7 +340,16 @@ async function propagarCostoInsumo(insumoId, bizId, db, depth = 0) {
     const eqSel = equivalencias.find(e => String(e.nombre || '').trim().toLowerCase() === unidadItemRaw);
     const unidadItem = canonicalUnit(unidadItemRaw);
     let nuevoCosto;
-    if (eqSel) {
+    const tamEq = eqSel ? tamanoUnidad(eqSel.unidad) : null;
+    const tamEnv = contEnvase > 0 && uniEnvase ? tamanoUnidad(uniEnvase) : null;
+    if (eqSel && unidadBase === 'u' && costoPorGrBase <= 0 && tamEq && tamEnv && tamEq.familia === tamEnv.familia && tamEq.familia !== 'u') {
+      // Insumo que se compra por unidad CON envase y se usa por una equivalencia física
+      // (Pan de molde: $5.500 el pan de 850 gr, «Rodaja» = 60 gr). La rodaja vale
+      // 60/850 del pan, no 60 panes: antes salía contenido × precio ($330.000 la rodaja)
+      // e inflaba la receta y el consumo «Según recetas» (Diego 17/12/2026).
+      const contenido = Number(eqSel.contenido) || 0;
+      nuevoCosto = (contenido * tamEq.valor) / (contEnvase * tamEnv.valor) * precioRef;
+    } else if (eqSel) {
       const contenido = Number(eqSel.contenido) || 0;
       const factor = factorConversion(unidadBase, eqSel.unidad);
       nuevoCosto = factor > 0 ? contenido * (costoPorUnidadBase / factor) : contenido * costoPorUnidadBase;

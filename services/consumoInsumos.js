@@ -270,8 +270,10 @@ async function consumoInsumos({ businessId, hasta = null, detalleInsumoId = null
   out.sort((a, b) => Math.abs(b.diferencia_pesos || 0) - Math.abs(a.diferencia_pesos || 0));
 
   if (detalleInsumoId != null) {
-    return detallePorReceta({ id: Number(detalleInsumoId), fila: out.find((r) => r.insumo_id === Number(detalleInsumoId)) || null,
+    const det = detallePorReceta({ id: Number(detalleInsumoId), fila: out.find((r) => r.insumo_id === Number(detalleInsumoId)) || null,
       vectores, caminos, conResta, ventas, salidas, insumo, nombreArt, dia, hasta });
+    if (det.insumo) det.insumo.equivalencia = await equivalenciaEnUnidad(Number(detalleInsumoId));
+    return det;
   }
 
   const conDif = out.filter((r) => r.estado === 'ok');
@@ -351,6 +353,30 @@ function detallePorReceta({ id, fila, vectores, caminos, conResta, ventas, salid
     suma_unidades: suma,
     recetas,
   };
+}
+
+// Una equivalencia del insumo («Rodaja» = 60 gr) medida en su unidad de compra, para traducir
+// «0,071 u» de pan de molde a «1 rodaja» (Diego 17/12/2026). Un insumo por unidad necesita el
+// contenido del envase (pan de 850 gr) para pasar de gramos a panes.
+async function equivalenciaEnUnidad(insumoId) {
+  const { tamanoUnidad } = require('./unidades');
+  const [{ rows: eqs }, { rows: [ins] }] = await Promise.all([
+    pool.query(`SELECT nombre, contenido, unidad FROM insumo_equivalencias WHERE insumo_id = $1 ORDER BY id`, [insumoId]),
+    pool.query(`SELECT unidad_med, contenido_envase, unidad_envase FROM insumos WHERE id = $1`, [insumoId]),
+  ]);
+  if (!ins || !eqs?.length) return null;
+  const tamCompra = tamanoUnidad(ins.unidad_med);
+  const env = Number(ins.contenido_envase) > 0 ? tamanoUnidad(ins.unidad_envase) : null;
+  for (const e of eqs) {
+    const t = tamanoUnidad(e.unidad);
+    if (!t || !(t.valor > 0) || t.familia === 'u') continue;
+    const contenido = (Number(e.contenido) || 0) * t.valor;
+    let enUnidad = null;
+    if (tamCompra && tamCompra.familia === t.familia) enUnidad = contenido / tamCompra.valor;
+    else if (env && env.familia === t.familia) enUnidad = contenido / (Number(ins.contenido_envase) * env.valor);
+    if (enUnidad > 0) return { nombre: String(e.nombre || '').trim(), en_unidad: enUnidad };
+  }
+  return null;
 }
 
 module.exports = { consumoInsumos, cicloDe, _internos: { vectoresPorArticulo } };
