@@ -81,33 +81,41 @@ async function vectoresPorArticulo(businessId, org) {
   const sumaReceta = (id) => (porReceta.get(id) || []).reduce((t, l) => t + l.costo, 0);
 
   // Reparte `pesos` de una receta entre sus líneas, bajando por elaborados y artículos de promo.
-  const repartir = (recId, pesos, destino, prof) => {
+  // `via` es el camino (elaborados / artículos intermedios) para el detalle por receta (Diego 17/12/2026).
+  const repartir = (recId, pesos, destino, prof, via, destinoVia) => {
     const total = sumaReceta(recId);
     if (!total) return;
     for (const l of porReceta.get(recId) || []) {
       const p = pesos * (l.costo / total);
-      if (prof < 8 && l.articulo != null && recDeArt.has(l.articulo)) repartir(recDeArt.get(l.articulo), p, destino, prof + 1);
-      else if (prof < 8 && l.insumo != null && recDeIns.has(l.insumo)) repartir(recDeIns.get(l.insumo), p, destino, prof + 1);
-      else if (l.insumo != null) destino.set(l.insumo, (destino.get(l.insumo) || 0) + p);
+      if (prof < 8 && l.articulo != null && recDeArt.has(l.articulo)) repartir(recDeArt.get(l.articulo), p, destino, prof + 1, [...via, { tipo: 'articulo', id: l.articulo }], destinoVia);
+      else if (prof < 8 && l.insumo != null && recDeIns.has(l.insumo)) repartir(recDeIns.get(l.insumo), p, destino, prof + 1, [...via, { tipo: 'elaborado', id: l.insumo }], destinoVia);
+      else if (l.insumo != null) {
+        destino.set(l.insumo, (destino.get(l.insumo) || 0) + p);
+        const k = via.map((x) => `${x.tipo}:${x.id}`).join('>');
+        if (!destinoVia.has(l.insumo)) destinoVia.set(l.insumo, new Map());
+        const m = destinoVia.get(l.insumo);
+        m.set(k, { via, pesos: (m.get(k)?.pesos || 0) + p });
+      }
     }
   };
   const vectores = new Map();   // article_id → Map(insumo → $ por unidad vendida)
+  const caminos = new Map();    // article_id → Map(insumo → Map(camino → { via, pesos por unidad }))
   const conResta = new Set();   // artículos cuya receta resta algo: son reemplazos, cuentan aunque vayan a $ 0
   for (const [art, recId] of recDeArt) {
     if ((porReceta.get(recId) || []).some((l) => l.costo < 0)) conResta.add(art);
     const porUnidad = sumaReceta(recId) / Math.max(info.get(recId).porciones, 1);
-    const v = new Map();
-    repartir(recId, porUnidad, v, 0);
-    if (v.size) vectores.set(art, v);
+    const v = new Map(), cv = new Map();
+    repartir(recId, porUnidad, v, 0, [], cv);
+    if (v.size) { vectores.set(art, v); caminos.set(art, cv); }
   }
-  return { vectores, conResta, elaborados: new Set(recDeIns.keys()) };
+  return { vectores, caminos, conResta, elaborados: new Set(recDeIns.keys()) };
 }
 
 /**
  * @param {{ businessId:number, hasta?:string }} p
  * @returns {Promise<{hasta:string, insumos:object[], sinPrecio:object[], resumen:object}>}
  */
-async function consumoInsumos({ businessId, hasta = null }) {
+async function consumoInsumos({ businessId, hasta = null, detalleInsumoId = null }) {
   businessId = Number(businessId);
   hasta = hasta || ayerAR();
   const { getOrgBizIds } = require('./costoRecetaService');
@@ -115,7 +123,7 @@ async function consumoInsumos({ businessId, hasta = null }) {
   const desdeHistoria = restarDias(hasta, MESES_HISTORIA * 30);
   const desdeVentas = restarDias(hasta, CICLOS_A_MIRAR * 90);
 
-  const [{ vectores, conResta, elaborados }, { rows: ins }, { rows: fechas }, { rows: compras }, { rows: ventas }, { rows: salidas }] = await Promise.all([
+  const [{ vectores, caminos, conResta, elaborados }, { rows: ins }, { rows: fechas }, { rows: compras }, { rows: ventas }, { rows: salidas }] = await Promise.all([
     vectoresPorArticulo(businessId, org),
     pool.query(
       `SELECT i.id, i.nombre, i.unidad_med, i.rubro, COALESCE(NULLIF(icl.precio, 0), i.precio_ref) AS precio
@@ -261,6 +269,11 @@ async function consumoInsumos({ businessId, hasta = null }) {
   }
   out.sort((a, b) => Math.abs(b.diferencia_pesos || 0) - Math.abs(a.diferencia_pesos || 0));
 
+  if (detalleInsumoId != null) {
+    return detallePorReceta({ id: Number(detalleInsumoId), fila: out.find((r) => r.insumo_id === Number(detalleInsumoId)) || null,
+      vectores, caminos, conResta, ventas, salidas, insumo, nombreArt, dia, hasta });
+  }
+
   const conDif = out.filter((r) => r.estado === 'ok');
   return {
     hasta,
@@ -274,6 +287,69 @@ async function consumoInsumos({ businessId, hasta = null }) {
       de_mas_pesos: conDif.reduce((t, r) => t + Math.max(r.diferencia_pesos || 0, 0), 0),
       de_menos_pesos: conDif.reduce((t, r) => t + Math.min(r.diferencia_pesos || 0, 0), 0),
     },
+  };
+}
+
+/**
+ * Detalle de «según recetas» de un insumo (Diego 17/12/2026: «apretar en según recetas y que me diga
+ * cuántos usó en cada receta, para encontrar las fallas»). Mismas ventas, salidas, ventana y recetas que
+ * la fila de «A revisar»: la suma de `unidades` de todas las recetas da exactamente `segun_recetas`.
+ */
+function detallePorReceta({ id, fila, vectores, caminos, conResta, ventas, salidas, insumo, nombreArt, dia, hasta }) {
+  const i = insumo.get(id);
+  if (!i) return { insumo: null, recetas: [] };
+  const precio = Number(i.precio) || 0;
+  const desde = fila?.desde || null, hastaI = fila?.hasta || hasta;
+  const enVentana = (d) => (!desde || d >= desde) && d <= hastaI;
+  const porArt = new Map();   // artículo → { vendidas, salidas, sin_precio }
+  const acum = (art) => { if (!porArt.has(art)) porArt.set(art, { vendidas: 0, salidas: 0, sin_precio: 0 }); return porArt.get(art); };
+  for (const r of ventas) {
+    const art = Number(r.article_id);
+    if (!vectores.get(art)?.has(id)) continue;
+    const d = dia(r.day);
+    if (!enVentana(d)) continue;
+    const u = Number(r.u) || 0, imp = Number(r.imp) || 0;
+    if (!(u > 0)) continue;
+    // Igual que el cálculo principal: lo adicionado a $ 0 no suma (salvo reemplazos con resta).
+    if (imp === 0 && !conResta.has(art)) acum(art).sin_precio += u;
+    else acum(art).vendidas += u;
+  }
+  for (const r of salidas) {
+    const art = Number(r.article_id);
+    if (!vectores.get(art)?.has(id)) continue;
+    const u = Number(r.u) || 0;
+    if (!(u > 0) || !enVentana(dia(r.day))) continue;
+    acum(art).salidas += u;
+  }
+  const nombreVia = (x) => (x.tipo === 'elaborado' ? (insumo.get(x.id)?.nombre || `Elaborado #${x.id}`) : (nombreArt.get(x.id) || `Artículo #${x.id}`));
+  const recetas = [];
+  for (const [art, c] of porArt) {
+    const u = c.vendidas + c.salidas;
+    if (!(u > 0) && !(c.sin_precio > 0)) continue;
+    const porUnidad$ = vectores.get(art).get(id);
+    const total$ = porUnidad$ * u;
+    const vias = [...(caminos.get(art)?.get(id) || new Map()).values()]
+      .filter((x) => x.via.length)
+      .sort((a, b) => Math.abs(b.pesos) - Math.abs(a.pesos))
+      .map((x) => ({ camino: x.via.map(nombreVia), por_unidad: precio > 0 ? x.pesos / precio : null }));
+    recetas.push({
+      article_id: art, nombre: nombreArt.get(art) || `Artículo #${art}`,
+      vendidas: c.vendidas, salidas: c.salidas, sin_precio: c.sin_precio,
+      por_unidad: precio > 0 ? porUnidad$ / precio : null,
+      unidades: precio > 0 ? total$ / precio : null,
+      pesos: total$,
+      via: vias,
+    });
+  }
+  recetas.sort((a, b) => Math.abs(b.pesos) - Math.abs(a.pesos));
+  const suma = recetas.reduce((t, r) => t + (r.unidades || 0), 0);
+  for (const r of recetas) r.pct = suma ? ((r.unidades || 0) / suma) * 100 : null;
+  return {
+    insumo: { insumo_id: id, nombre: i.nombre, unidad: i.unidad_med, precio },
+    fila,
+    desde, hasta: hastaI,
+    suma_unidades: suma,
+    recetas,
   };
 }
 
