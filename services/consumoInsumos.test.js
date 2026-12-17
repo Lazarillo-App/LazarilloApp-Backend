@@ -51,6 +51,8 @@ const pool = {
     if (/FROM purchase_items/.test(sql)) return { rows: datos.compras };
     if (/FROM sales_daily_items/.test(sql)) return { rows: datos.ventas };
     if (/FROM stock_salidas/.test(sql)) return { rows: datos.salidas };
+    if (/FROM insumo_equivalencias/.test(sql)) return { rows: [{ nombre: 'Porción', contenido: 300, unidad: 'gr' }] };
+    if (/FROM insumos WHERE id/.test(sql)) return { rows: [{ unidad_med: 'K', contenido_envase: null, unidad_envase: null }] };
     throw new Error(`consulta no esperada: ${sql}`);
   },
 };
@@ -67,6 +69,9 @@ test('la suma por receta da lo mismo que «según recetas»', async () => {
   assert.strictEqual(det.desde, papa.desde);
   assert.strictEqual(det.hasta, papa.hasta);
   assert.ok(Math.abs(det.suma_unidades - papa.segun_recetas) < 1e-9, `${det.suma_unidades} vs ${papa.segun_recetas}`);
+  // «Porción» = 300 gr = 0,3 kg de papa: el detalle la traduce a la unidad de compra.
+  assert.strictEqual(det.insumo.equivalencia.nombre, 'Porción');
+  assert.ok(Math.abs(det.insumo.equivalencia.en_unidad - 0.3) < 1e-9);
 
   const hamb = det.recetas.find((r) => r.article_id === 10);
   // 30 + 10 vendidas + 3 salidas, 0,3 kg cada una (media receta de papas fritas de 0,6 kg).
