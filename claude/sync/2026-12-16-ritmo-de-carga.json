@@ -1,0 +1,8 @@
+[
+  {
+    "clave": "2026-12-16-guia-ritmo-de-carga",
+    "tipo": "guia_parche",
+    "buscar": "Si Diego dice que algo no es así, verificá en la fuente y recién después contestá.",
+    "reemplazar": "Si Diego dice que algo no es así, verificá en la fuente y recién después contestá.\n\nDatos que «faltan» (Diego 16/12/2026): antes de alertar que no hay compras, ventas o facturas de un período, mirá el ritmo de carga anterior de ese proveedor o de esa fuente. Hay comprobantes que se cargan una sola vez al mes (la verdulería de Bar): si siempre fue así, no es una alerta y no se le comenta a Diego. Solo se avisa lo que rompe el ritmo de siempre. Las pantallas hacen lo mismo: evalúan cada insumo hasta donde su proveedor ya tiene cargado, sin marcar como faltante lo que todavía no llegó."
+  }
+]

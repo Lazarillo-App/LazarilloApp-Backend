@@ -610,7 +610,7 @@ async function obtenerAnual({ organizationId, businessId, anio, sucursal }) {
       SELECT mes, SUM(t)::float8 AS total, COUNT(*)::int AS tickets, SUM(c)::int AS cubiertos FROM (
         SELECT EXTRACT(MONTH FROM v.fecha)::int AS mes, v.fecha::date, v.comprobant,
                SUM(COALESCE(v."importeManual", v.importe)) AS t, SUM(${CUBIERTOS}) AS c
-        FROM gestion_ventas v WHERE ${condV} GROUP BY 1, 2, 3) x
+        FROM gestion_ventas v WHERE ${condV} AND v."importeManual" IS DISTINCT FROM 0 GROUP BY 1, 2, 3) x
       GROUP BY 1`),
     db.many(sql`
       SELECT EXTRACT(MONTH FROM COALESCE(c."fechaManual", c.fecha))::int AS mes,

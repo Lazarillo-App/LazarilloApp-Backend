@@ -69,6 +69,9 @@ ANUALES = [('22', 'inf_22'), ('14', 'inf_14'), ('25', 'inf_25'),
            ('12T', 'inf_12t'),
            # 12S (Diego, 04/12/2026): el 12 por servicio del POS (salón, take away, delivery…), solo para Lazarillo.
            ('12S', 'inf_12s')]
+# Solo para Lazarillo: se suben a Render pero NO van a la copia del Drive (Diego, 15/12/2026: el
+# Drive es para sus planillas). El detalle de cada ticket pesa (~90 mil filas por año en el Bar).
+SOLO_RENDER = {'inf_items'}
 CLAVE_NOMINA = 'clave'          # contraseña de MaxiRest de cada empleado: no se sube
 
 # NOMBRES (Diego, 21/10): "quiero que uses los nombres originales que siempre use".
@@ -87,6 +90,7 @@ NOMBRES = {
     'inf_12':  ('12 - ventas por articulo ranking detallado por dia', 'i12_ventas_por_articulo_ranking_detallado_por_dia'),
     'inf_12t': ('12T - ventas por articulo por turno',                'i12t_ventas_por_articulo_por_turno'),
     'inf_12s': ('12S - ventas por articulo por servicio',             'i12s_ventas_por_articulo_por_servicio'),
+    'inf_items': ('22I - items por comprobante',                      'i22i_items_por_comprobante'),
     'inf_71':  ('71 - CTA POR COMPROBANTE',                           'i71_cta_por_comprobante'),
     'inf_27':  ('27 - MOV DE STOCK ANUAL - Detallado por remito',     'i27_mov_de_stock_detallado_por_remito'),
     'inf_28':  ('28 - MOV DE STOCK ANUAL - RESUMIDO POR REMITO',      'i28_mov_de_stock_resumido_por_remito'),
@@ -356,7 +360,7 @@ def _informes_api(B, OUT, anio, generados, vin):
         if carpeta_copia():   # la copia del Drive, solo si esta PC tiene Drive (es para Diego)
             lineas.extend(copiar_drive(esq, pdv, {
                 nom_drive(t) + ('_%d' % a if a is not None else ''): _con_fijos(_limpiar_cols(d), [('pdv', pdv)])
-                for t, partes in datos.items() for a, d in partes}, _vigente_informe))
+                for t, partes in datos.items() if t not in SOLO_RENDER for a, d in partes}, _vigente_informe))
         hechas = subir_api(vin, 'informe', piezas)
         lineas.append('RENDER  (por Lazarillo) %s.%s  %s  (%.0f s)' % (
             esq, pdv, ', '.join('%s %d' % h for h in hechas), time.time() - t0))
@@ -622,6 +626,13 @@ def armar_informes(B, anio, generados, log_tmp):
                 except Exception as e:
                     faltas.append('22 tipo de descuento: %s' % e)
             out[tabla] = partes
+    # Items de cada comprobante (Diego 15/12/2026): para que anular un comprobante en Lazarillo
+    # reste sus artículos del 12. Sale directo de 22_ventas_items.tsv, sin pasar por un Excel.
+    try:
+        import gen12
+        out['inf_items'] = [(a, gen12.generar_items(B, a)) for a in anios]
+    except Exception as e:
+        faltas.append('items por comprobante: %s' % e)
     # 71: acumulativo, se corta a los ultimos 2 años (por fecha del comprobante o del cobro)
     try:
         ruta = generados.get(('71', anio))
@@ -705,7 +716,7 @@ def subir_informes(B, OUT, anio, generados=None):
         def con_anio(nombre, a):
             return nombre + ('_%d' % a if a is not None else '')
 
-        copia = {con_anio(nom_drive(t), a): _con_fijos(d, [('pdv', pdv)]) for t, a, d in piezas}
+        copia = {con_anio(nom_drive(t), a): _con_fijos(d, [('pdv', pdv)]) for t, a, d in piezas if t not in SOLO_RENDER}
         lc = copiar_drive(esq, pdv, copia, _vigente_informe)
         lineas.extend(lc)
         del copia

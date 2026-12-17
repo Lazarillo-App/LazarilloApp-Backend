@@ -36,6 +36,9 @@ const DIAS = 30;
 const MIN_RUBRO = 4;
 const MIN_UNIDADES = 4;
 const MAX_INGREDIENTES = 12;
+// Platos por grupo que salen (pantalla, mozos y mail) si el dueño no eligió otro tope (− / +).
+const TOPE = 8;
+const TOPE_MAX = 20;
 const ADICIONAL = 0.3; // un artículo que cuesta menos del 30 % del precio típico del rubro es un adicional (extra cheddar)
 
 // Tipo de plato por el nombre del subrubro (sirve para cualquier POS; lo que no se reconoce queda
@@ -79,14 +82,16 @@ const medianaDe = (xs) => {
  * Clasifica las filas de un negocio. Puro (sin base) para poder probarlo.
  * filas: [{ article_id, nombre, rubro, subrubro, u, m, costo, ingredientes }]
  */
-function clasificar(filas = [], { precioPrincipal = 0 } = {}) {
+function clasificar(filas = [], { precioPrincipal = 0, juntos = new Map() } = {}) {
   const porRubro = new Map();
   for (const f of filas) {
     const u = Number(f.u) || 0; const m = Number(f.m) || 0; const costo = Number(f.costo) || 0;
     if (u <= 0 || m <= 0 || costo <= 0) continue;
     const tipo = tipoDe(f.subrubro, f.rubro);
     if (tipo === 'afuera') continue;
-    const rubro = tipo ? NOMBRE_TIPO[tipo] : (f.rubro || 'Sin rubro').trim();
+    const propio = tipo ? NOMBRE_TIPO[tipo] : (f.rubro || 'Sin rubro').trim();
+    // Rubros juntados por el dueño: se comparan y se muestran juntos, bajo el rubro elegido.
+    const rubro = juntos.get(propio) || propio;
     const precio = m / u;
     const { comensales, sugerido } = comensalesDe({ cargados: f.comensales, tipo, precio: Number(f.precio_lista) || precio, precioPrincipal });
     const p = { articleId: Number(f.article_id), nombre: f.nombre, subrubro: f.subrubro || null, unidades: Math.round(u),
@@ -178,7 +183,35 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
     `SELECT count(DISTINCT article_id)::int AS vendidos, (current_date - $2::int + 1)::text AS desde, current_date::text AS hasta
        FROM sales_daily_items WHERE business_id = $1 AND day > current_date - $2::int AND qty > 0`, [biz, DIAS]);
   const precioPrincipal = await precioPrincipalDe(biz, db);
-  const rubros = clasificar(rows, { precioPrincipal });
+  // Por rubro: tope de platos por grupo, si se recomienda y con qué rubro se junta (Diego 16/12/2026).
+  const { rows: cfg } = await db.query('SELECT rubro, tope, tope_rec, activo, junto_a, titulo FROM recomendar_rubros WHERE business_id = $1', [biz]);
+  const juntos = new Map();
+  for (const c of cfg) if (c.junto_a && c.junto_a !== c.rubro) juntos.set(c.rubro, c.junto_a);
+  // Sin cadenas: si el destino también está juntado, va al destino final.
+  for (const [k, v] of juntos) { let d = v; const vistos = new Set([k]); while (juntos.has(d) && !vistos.has(d)) { vistos.add(d); d = juntos.get(d); } juntos.set(k, d); }
+  const rubros = clasificar(rows, { precioPrincipal, juntos });
+  for (const r of rubros) r.juntados = [...juntos].filter(([, d]) => d === r.nombre).map(([k]) => k);
+  // «Este no» (Diego 16/12/2026): los platos que el dueño sacó no se ofrecen ni van al mail; entra el que
+  // sigue. Siguen contando para los cortes (la mediana no se mueve) y en la matriz del dueño.
+  const { rows: exc } = await db.query('SELECT article_id FROM recomendar_excluidos WHERE business_id = $1', [biz]);
+  const sacados = new Set(exc.map((r) => Number(r.article_id)));
+  for (const r of rubros) for (const p of r.platos) if (sacados.has(p.articleId)) p.excluido = true;
+  const deRubro = new Map(cfg.map((c) => [c.rubro, c]));
+  for (const r of rubros) {
+    const c = deRubro.get(r.nombre);
+    r.tope = Math.min(TOPE_MAX, Math.max(1, Number(c?.tope) || TOPE));
+    r.topeRec = r.tope;  // Un solo tope para Estrellas y Recomendá (Diego 16/12/2026); tope_rec queda sin uso.
+    // Nombre que se ve y sale en el mail: el que eligió el dueño o, si tiene rubros juntados, todos.
+    r.tituloPropio = !!(c?.titulo && String(c.titulo).trim());
+    r.titulo = r.tituloPropio ? String(c.titulo).trim() : [r.nombre, ...(r.juntados || [])].join(' + ');
+    r.activo = c ? c.activo !== false : true;
+  }
+  // Rotación (Diego 16/12/2026): el 20 % de abajo de cada lista (mínimo 1 lugar) se turna entre los platos
+  // que quedan afuera, uno distinto en cada período de envío (por defecto, cada mes). Los de arriba quedan
+  // fijos. Pantalla, mozos y mail usan el mismo período, así que cambian juntos el día del envío.
+  const { rows: [rep] } = await db.query('SELECT frecuencia FROM reparto_config WHERE business_id = $1', [biz]).catch(() => ({ rows: [] }));
+  const turno = turnoDe(rep?.frecuencia);
+  for (const r of rubros) rotar(r, turno);
   const conReceta = rubros.reduce((s, r) => s + r.n, 0);
   return {
     ok: true,
@@ -188,8 +221,44 @@ async function queRecomendar(businessId, { staff = false } = {}, db = base()) {
     vendidos: tot?.vendidos || 0,
     clasificados: conReceta,
     conImportes: !staff,
-    rubros: staff ? sinImportes(rubros) : rubros,
+    rubros: staff
+      ? sinImportes(rubros).filter((r) => r.activo).map((r) => ({ ...r, platos: r.platos.filter((p) => !p.excluido) }))
+      : rubros,
   };
 }
 
-module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES };
+
+// ── Rotación ─────────────────────────────────────────────────────────────────────────────────────
+const ROTA = 0.2;
+/** Número de período de envío para hoy (Buenos Aires): cambia cada mes, quincena o semana. */
+function turnoDe(frecuencia = 'mensual', hoy = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(hoy).filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)]));
+  const meses = p.year * 12 + (p.month - 1);
+  if (frecuencia === 'quincenal') return meses * 2 + (p.day >= 16 ? 1 : 0);
+  if (frecuencia === 'semanal') return Math.floor((Date.UTC(p.year, p.month - 1, p.day) / 86400000 + 3) / 7);
+  return meses;
+}
+
+/** Reordena Estrellas y Recomendá para que los primeros `tope` sean los que salen este período. */
+function rotar(r, turno) {
+  const tope = Number(r.tope) || 8;
+  const otros = r.platos.filter((p) => p.excluido || !['estrella', 'empujar'].includes(p.cuadrante));
+  const listas = ['estrella', 'empujar'].map((q) => {
+    const L = r.platos.filter((p) => !p.excluido && p.cuadrante === q);
+    if (L.length <= tope) return L;
+    const k = Math.max(1, Math.round(tope * ROTA));
+    const fijos = L.slice(0, tope - k);
+    const cand = L.slice(tope - k);
+    const elegidos = [];
+    for (let i = 0; i < k; i++) {
+      const p = cand[((turno * k + i) % cand.length + cand.length) % cand.length];
+      if (!elegidos.includes(p)) elegidos.push(p);
+    }
+    for (const p of elegidos) p.rota = true;
+    return [...fijos, ...elegidos, ...cand.filter((p) => !elegidos.includes(p))];
+  });
+  r.platos = [...listas[0], ...listas[1], ...otros];
+}
+
+module.exports = { queRecomendar, clasificar, sinImportes, tipoDe, comensalesDe, comensalesSugeridoDe, precioPrincipalDe, DIAS, MIN_RUBRO, MIN_UNIDADES, TOPE, TOPE_MAX, turnoDe, rotar };

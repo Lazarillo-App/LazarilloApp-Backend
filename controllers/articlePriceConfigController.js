@@ -646,10 +646,26 @@ exports.getRecetasAlertas = async (req, res, next) => {
       [bizId, alertaSemanas]
     );
 
+    // Para el estado sin datos (Diego 15/12/2026: en un negocio nuevo decía «Todos los insumos tienen
+    // compras recientes»): cuántos insumos de receta hay y cuántos no tienen NINGUNA compra.
+    const { rows: [cuenta] } = await pool.query(
+      `SELECT COUNT(DISTINCT i.id)::int AS en_recetas,
+              COUNT(DISTINCT i.id) FILTER (
+                WHERE NOT EXISTS (SELECT 1 FROM purchase_items pi WHERE pi.insumo_id = i.id AND pi.precio > 0)
+              )::int AS sin_compra
+         FROM receta_items ri
+         JOIN recetas r ON r.id = ri.receta_id AND r.business_id = $1 AND r.active = TRUE AND r.article_id IS NOT NULL
+         JOIN insumos i ON i.id = ri.insumo_id AND i.es_elaborado IS NOT TRUE
+        WHERE ri.tipo_costo != 'nulo'`,
+      [bizId]
+    );
+
     return res.json({
       ok: true,
       alertaSemanas,
       rubrosExcluidos,
+      insumosEnRecetas: cuenta?.en_recetas || 0,
+      insumosSinCompra: cuenta?.sin_compra || 0,
       rubrosEnRecetas: rubrosRows.map(r => ({ codigo: r.codigo, nombre: r.nombre, insumos: r.insumos, enAlerta: r.en_alerta })),
       total: rows.length,
       insumos: rows.map(r => ({
@@ -772,6 +788,8 @@ exports.bulkSavePriceConfig = async (req, res, next) => {
       }));
     }
     Promise.all(auditJobs).catch((e) => console.error('[bulkSavePriceConfig] audit log:', e?.message));
+    // Primer aumento con el redondeo automático: aviso en la campanita con acceso a cambiarlo
+    if (updIds.length) require('../services/redondeoAuto').avisarPrimerAumento(pool, bizId);
 
     return res.json({ ok: true, updated: updIds.length, deleted: delIds.length });
   } catch (e) {

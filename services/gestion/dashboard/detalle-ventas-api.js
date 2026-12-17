@@ -126,7 +126,8 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
   const condTurno = turno ? sql`AND TRIM(v.turno) = ${turno}` : sql``;
   const imp = sql`COALESCE(v."importeManual", v.importe)`;
   const cub = sql`COALESCE(NULLIF(regexp_replace(COALESCE(v.cub::text, ''), '[^0-9]', '', 'g'), '')::int, 0)`;
-  const base = sql`FROM gestion_ventas v WHERE ${lugarV} AND ${enRango(desde, hastaExcl)} ${condTurno}`;
+  // Filas en 0 a mano (comprobantes anulados, Diego 15/12/2026) no cuentan como ticket ni cubierto.
+  const base = sql`FROM gestion_ventas v WHERE ${lugarV} AND ${enRango(desde, hastaExcl)} ${condTurno} AND v."importeManual" IS DISTINCT FROM 0`;
 
   // Comparación: un día contra el promedio de los últimos 4 iguales (mismo día de la semana, con
   // ventas); un mes contra el anterior (si el mes está en curso, hasta el mismo día).

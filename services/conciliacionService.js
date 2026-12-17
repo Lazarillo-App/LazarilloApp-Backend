@@ -56,11 +56,21 @@ async function cargar(businessId, sucursal = 0) {
        FROM conciliacion_fuentes WHERE business_id = $1 AND sucursal = $2`, [businessId, sucursal]);
   const fuentes = {};
   rows.forEach((r) => { fuentes[r.tipo] = r; });
+  // Comprobantes anulados en Lazarillo (Diego 15/12/2026): no se concilian ni van a la cuenta corriente.
+  const anulados = await require('./ventasAnuladas').comprobantesAnulados(businessId, sucursal);
+  if (anulados.size) {
+    const { norm } = require('./ventasAnuladas');
+    for (const t of ['ventas', 'facturas_cc']) {
+      const f = fuentes[t];
+      if (f && Array.isArray(f.filas)) f.filas = f.filas.filter((x) => !anulados.has(norm(x.comp)));
+    }
+  }
   const pag = await pool.query('SELECT mapa FROM conciliacion_pagadores WHERE business_id = $1 AND sucursal = $2', [businessId, sucursal]);
   const per = await pool.query(
     'SELECT periodo, updated_at FROM conciliacion_estado WHERE business_id = $1 AND sucursal = $2 ORDER BY updated_at DESC LIMIT 24', [businessId, sucursal]);
   const traslados = await trasladosDe(businessId, sucursal);
-  return { fuentes, pagadores: pag.rows[0]?.mapa || {}, periodos: per.rows, traslados };
+  const anuladas = await require('./ventasAnuladas').listar(businessId, { sucursal });
+  return { fuentes, pagadores: pag.rows[0]?.mapa || {}, periodos: per.rows, traslados, anuladas };
 }
 
 async function guardarFuente(businessId, sucursal, userId, fila) {

@@ -172,6 +172,13 @@ router.get('/m/gastos-estacional', responder((req) =>
   api.obtenerGastosEstacional({ ...ambito(req), anio: entero(paramsDe(req), 'anio'), mes: entero(paramsDe(req), 'mes') })));
 router.get('/m/anual', responder((req) =>
   api.obtenerAnual({ ...ambito(req), anio: entero(paramsDe(req), 'anio') })));
+// Consumo teórico por insumo (Diego 16/12/2026, #236): comprado vs según recetas, en el ciclo de
+// reposición de cada insumo. ?hasta=AAAA-MM-DD (por defecto, ayer).
+router.get('/insumos/consumo', responder(async (req) => {
+  const hasta = paramsDe(req).get('hasta');
+  if (hasta && !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) throw new api.ErrorDatos('hasta: AAAA-MM-DD');
+  return require('../services/consumoInsumos').consumoInsumos({ businessId: req.gestion.businessId, hasta: hasta || null });
+}));
 // Cierres mensuales (Diego 15/12/2026, #229): lo grabado de cada mes (food cost, teórico, personal).
 // ?calcular=AAAA-MM devuelve el cálculo de ese mes SIN grabarlo (para comparar contra la pantalla).
 router.get('/cierres', responder(async (req) => {

@@ -1,0 +1,35 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-dos-grupos-titulo",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "campo": "titulo",
+  "buscar": "Los cuatro grupos",
+  "reemplazar": "Los dos grupos"
+ },
+ {
+  "clave": "2026-12-16-manual-qr-dos-grupos",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "- **Recomendá**: dejan mucho y se piden poco. Es lo que más suma empujar: ofrecelos primero y mostralos en las redes.\n- **Estrellas**: se piden y dejan. Son la cara del lugar: que nunca falten en la mesa ni en las redes.\n- **Salen solos**: se piden mucho pero dejan poco. No hace falta empujarlos.\n- **No ofrecer**: ni se piden ni dejan. Mejor no ofrecerlos ni mostrarlos.",
+  "reemplazar": "- **Estrellas**: se piden y dejan. Son la cara del lugar: que nunca falten en la mesa ni en las redes.\n- **Recomendá**: dejan mucho y se piden poco. Es lo que más suma empujar: ofrecelos y mostralos en las redes.\n\nLos platos que dejan poco no aparecen acá: son para quien gestiona el menú, que decide qué hacer con ellos (en la matriz del dueño quedan abajo, «para revisar en el menú»)."
+ },
+ {
+  "clave": "2026-12-16-que-recomendar-05",
+  "tipo": "cambio",
+  "titulo": "Qué recomendar: estrategia de venta para mozos y redes (matriz vende × deja)",
+  "nota": "Diego 16/12: reducir a 2 grupos, Estrellas primero y después Recomendá. Salen solos y No ofrecer son para quien gestiona el menú (nueva tarea «Revisar el menú»)."
+ },
+ {
+  "clave": "2026-12-16-revisar-menu",
+  "tipo": "tarea",
+  "titulo": "Revisar el menú: qué platos sacar y cuánto ahorrás en compras",
+  "modulo": "recetas",
+  "prioridad": "alta",
+  "estado": "pendiente",
+  "business_id": 147,
+  "detalle": "Diego 16/12/2026: los platos que se venden poco o no conviene ofrecer (cuadrantes Salen solos / No ofrecer de Qué recomendar) son para quien gestiona el menú. Cruzarlos con la ROTACIÓN de sus insumos: si además usan insumos que rotan poco o son caros, el gerente tiene que tener «la decisión prácticamente tomada»: sacar el plato del menú y dejar de comprar $ X por mes. Primera pasada (Claude, 16/12, solo insumos directos y exclusivos de esos platos, compras de 90 días ÷ 3): Macarons ~$ 55 mil/mes (Macaron y Macaron x3), Salchicha super pancho ~$ 51 mil, Chupetín Crazy Pop ~$ 24 mil, Whisky Blenders Honey ~$ 10 mil, Cynar ~$ 5 mil. Falta: seguir la cascada de elaborados (un insumo puede llegar al plato por un elaborado), frecuencia de compra / días entre compras como rotación, y merma o vencimiento. Para quién: dueño y admin (no Staff). Sale oculta (solo super usuarios)."
+ }
+]

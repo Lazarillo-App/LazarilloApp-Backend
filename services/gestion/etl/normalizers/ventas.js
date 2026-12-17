@@ -282,6 +282,14 @@ async function normalizeVentas(
     if (r.aviso) errors.push({ rowIndex: -1, rawCodigo: null, message: r.aviso });
   }
 
+  // Comprobantes anulados en Lazarillo (Diego 15/12/2026): quedan en 0 aunque la carga traiga
+  // una fila nueva del mismo ticket. Nunca corta la carga.
+  try {
+    await require('../../../ventasAnuladas').reaplicarEnPanel(pdv.businessId, pdv.branchId);
+  } catch (e) {
+    console.error('[ventas-anuladas] no pude reaplicar en el Panel', pdv?.businessId, e?.message);
+  }
+
   return { created, updated, skipped, skippedRows, errors, ventasQuitadas };
 }
 

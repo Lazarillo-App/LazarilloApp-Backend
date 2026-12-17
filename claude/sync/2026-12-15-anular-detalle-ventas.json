@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-15-manual-anular-detalle-ventas",
+  "tipo": "manual_seccion",
+  "capitulo": "conciliacion-bancaria",
+  "seccion": "conciliar",
+  "buscar": "donde lo podés **deshacer**.",
+  "reemplazar": "donde lo podés **deshacer**. También se anula desde el **Detalle de ventas** del Panel (⊘ al lado del lápiz, al pasar el mouse por la fila); ahí, en «N anulados», quedan los del año con su **Deshacer**. Si el ticket se cobró en varias partes, el aviso lo dice y salen todas."
+ }
+]

@@ -1,0 +1,12 @@
+[
+ {
+  "clave": "2026-12-16-reparto-informes",
+  "tipo": "tarea",
+  "titulo": "Reparto de informes por sucursal (mail a contactos sin usuario: CM, mozos, gerente)",
+  "modulo": "general",
+  "prioridad": "alta",
+  "estado": "pendiente",
+  "business_id": 147,
+  "detalle": "Diego 16/12/2026. Un solo mecanismo de reparto POR SUCURSAL: mozos, gerente y marketing reciben lo suyo de cada sucursal (marketing: Estrellas y Recomendá con ingredientes y foto; gerente: Revisar el menú). «Contacto de reparto» = nombre, mail, área y sucursales, sin usuario; si ese mail crea una cuenta el día de mañana, queda unido al contacto. Por sucursal se marca si se manda o no (Container FC, por ahora no). Frecuencia por defecto MENSUAL, configurable. Se registra si cada envío salió o no. A definir: el mail de salida (Lazarillo con el nombre del negocio y respuesta al mail del negocio, o cuenta propia de cada negocio como en otros sistemas). Se engancha con #169 (noticias por área a cada empleado)."
+ }
+]

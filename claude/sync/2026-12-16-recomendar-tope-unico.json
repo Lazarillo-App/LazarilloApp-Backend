@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-16-manual-qr-tope-unico",
+  "tipo": "manual_seccion",
+  "capitulo": "que-recomendar",
+  "seccion": "los-cuatro-grupos",
+  "buscar": "elige con **− / +**, en el título de Estrellas y en el de Recomendá, hasta cuántos platos salen en cada uno (por defecto 8)",
+  "reemplazar": "elige con **− / +** hasta cuántos platos salen en cada lista, el mismo número para Estrellas y Recomendá (por defecto 8); si una lista tiene menos platos que cumplen, lo dice abajo"
+ }
+]
