@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-17-manual-insumos-a-revisar",
+  "tipo": "manual_seccion",
+  "capitulo": "insumos",
+  "seccion": "agrupaciones",
+  "buscar": "la carga inicial no cuenta), y además las agrupaciones que armes.",
+  "reemplazar": "la carga inicial no cuenta), **A revisar** los que se compran de más o de menos contra lo que piden las recetas, y además las agrupaciones que armes.\n\n**A revisar** compara, para cada insumo, lo **comprado** con lo que **según las recetas** se tendría que haber usado: lo vendido más las salidas de stock sin venta (comida de personal, publicidad…), multiplicado por la receta de cada plato, bajando por los elaborados y las promos, con el desperdicio y las mermas de cada ingrediente. Cada insumo se mide en su **ciclo de compra** (semanal, quincenal, mensual, bimestral o trimestral, según cada cuánto se compra), mirando sus últimos 3 ciclos y solo hasta donde su proveedor ya tiene comprobantes cargados. Entra a la lista lo que se desvía 15 % o más y al menos $ 50.000, de mayor a menor diferencia en pesos: en rojo lo que se compró de más, en azul lo que las recetas piden de más (receta pasada de cantidad o de merma). Lo que se adiciona **sin precio** (una guarnición incluida) no suma, porque el plato ya trae lo suyo; lo que tiene una resta en su receta (un reemplazo) sí cuenta. Hacen falta 3 compras para saber cada cuánto se repone un insumo; hasta entonces no se evalúa."
+ }
+]
