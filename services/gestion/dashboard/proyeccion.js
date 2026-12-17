@@ -14,7 +14,8 @@
 //    Bar 9,0% → 6,3% de error medio (peor caso 50% → 21%), Canchas Ramos 11,2% → 8,9%,
 //    San Justo 8,2% → 6,6% (método solo; eligiendo por error real: Bar 9,1% → 6,7%). Los feriados nacionales probados no mejoraban: quedan
 //    para cuando esté el calendario del negocio (fechas especiales de RRHH).
-// Los dos métodos anteriores se siguen calculando para comparar; se usa el que menos erró en ese local/PDV:
+// Los métodos anteriores se siguen calculando y guardando para comparar, pero desde el 17/12/2026
+// se muestra siempre el único (ver la elección más abajo):
 //  - "semanas": cada día que falta vale lo que suele vender ese día de la
 //    semana (promedio de las últimas 8 semanas) × el ritmo del mes (lo
 //    facturado hasta el corte ÷ lo esperado hasta el corte con ese promedio).
@@ -37,7 +38,6 @@ const METODOS = ["unico", "semanas", "dias_mes", "calendario"];
 // solo se usa donde el backtest da menos error, igual que los demás. Backtest 2026: Comercio
 // 6,3% → 5,7% (feriado ×0,49); Bar sin mejora (el año anterior ya trae los mismos feriados).
 const MIN_CASOS_FECHA = 3;
-const MARGEN_CALENDARIO = 0.01;
 // Proyección guardada un día cualquiera de un mes (tabla proyecciones_ingresos).
 
 const VENTANA_DIAS = 56; // 8 semanas
@@ -380,12 +380,12 @@ function proyectarMes(
     const errores = Object.fromEntries(METODOS.map((m) => [m, media(errBt[m])]));
     backtest = { fuente: "backtest", meses: errBt.semanas.length, dia: e.diasTranscurridos, errorMetodo: 0, errores, errorReglaDeTres: media(errR) };
   }
-  // Se usa el que menos erró; empate o sin datos → el único.
-  // El calendario tiene que ganar por 1 punto: con pocas fechas el backtest es ruidoso (2026:
-  // Comercio 6,5% → 5,8%, Bar 8,6% → 8,8%; sin margen el Bar empeoraba a 9,2%).
-  const metodo = backtest
-    ? candidatos.reduce((m, x) => ((x === "calendario" ? backtest.errores[x] + MARGEN_CALENDARIO : backtest.errores[x]) < backtest.errores[m] ? x : m), "unico")
-    : "unico";
+  // Siempre el único (Diego 17/12/2026: «que use una regla única»). Antes se elegía el que menos
+  // había errado en los 6 meses anteriores, y eso erraba más: backtest con las ventas reales
+  // ene 2024–nov 2026, cortando los días 5 a 28, Comercio + Kids Park + FC: elegir 6,3% de error
+  // medio → siempre el único 5,8% (mejor en 11 de 12 meses); diciembre 9,6% → 7,7%
+  // (Comercio 13,6% → 8,5%). Los otros métodos se siguen calculando y guardando para comparar.
+  const metodo = "unico";
   if (backtest) backtest.errorMetodo = backtest.errores[metodo];
   const elegido = { unico: eUnico, semanas: e, dias_mes: eMes, calendario: eCal }[metodo];
 
