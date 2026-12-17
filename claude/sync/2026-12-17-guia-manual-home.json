@@ -1,0 +1,32 @@
+[
+  {
+    "clave": "2026-12-17-guia-manual-home",
+    "tipo": "guia_parche",
+    "buscar": "  están terminadas (una pantalla a medio hacer no lleva guía todavía).\n",
+    "reemplazar": "  están terminadas (una pantalla a medio hacer no lleva guía todavía).\n· En los Pendientes (Diego 17/12/2026: «dentro de los pendientes recordá\n  siempre poner que actualice el manual de usuario y la home de Lazarillo\n  cuando son cambios relevantes»): todo pendiente de una función o un cambio\n  relevante lleva escrito en su detalle, al cargarlo, que al terminarlo se\n  actualizan el Manual de usuario y la home de lazarillo.com.ar (la web\n  pública: qué hace Lazarillo, sus demos y textos). Así lo ve quien lo\n  desarrolle, sea un chat o Mairene. Arreglos, cambios visuales y cosas\n  internas no lo llevan.\n"
+  },
+  {
+    "clave": "2026-12-17-guia-publicaciones",
+    "tipo": "guia_parche",
+    "buscar": "Nada sensible: números de cuenta, datos personales.\n",
+    "reemplazar": "Nada sensible: números de cuenta, datos personales.\n\n═══ 7 · PUBLICACIONES Y CONTENIDO ═══\n\nVale para toda publicación de Lazarillo (Instagram, CM semanal, posteos, textos\nde la web).\n· Lo importante es destacar las fortalezas de Lazarillo frente a las\n  debilidades de sus alternativas.\n· Mostrar constantemente que la interdependencia de áreas es una de sus\n  grandes virtudes: en Lazarillo un área conecta con las otras. Ejemplo: el\n  cronograma de personal conecta también con las proyecciones de venta.\n· Cada publicación, aunque hable de una sola función, muestra con qué otras\n  áreas se conecta.\n"
+  },
+  {
+    "clave": "2026-12-17-conector-ia-nota-243",
+    "tipo": "cambio",
+    "id": 243,
+    "nota": "Al terminar: actualizar el Manual de usuario (capítulo nuevo «Conectá tu IA»: qué es, cómo conectarla en Claude, quién puede y cómo se da el permiso) y la guía de Anthony en Usuarios. Home de lazarillo.com.ar: cuando se habilite para clientes."
+  },
+  {
+    "clave": "2026-12-17-conector-ia-nota-244",
+    "tipo": "cambio",
+    "id": 244,
+    "nota": "Al terminar: sumar al Manual cómo funciona el login (autorizar la IA) y qué datos puede consultar cada usuario."
+  },
+  {
+    "clave": "2026-12-17-conector-ia-nota-245",
+    "tipo": "cambio",
+    "id": 245,
+    "nota": "Al publicar: actualizar la home de lazarillo.com.ar con una sección destacada «Conectá tu IA» (Claude, después ChatGPT y Gemini), mostrando que la IA cruza todas las áreas (ventas, food cost, compras, RRHH), y el Manual con el link al directorio."
+  }
+]
