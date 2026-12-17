@@ -1188,6 +1188,9 @@ exports.listMine = async (req, res) => {
         JOIN accessible a ON a.id = b.id
         LEFT JOIN organizations o ON o.id = b.organization_id
         LEFT JOIN app_users ow ON ow.id = b.owner_id
+       -- Los negocios pausados (dados de baja) no aparecen en el selector: nadie los puede usar
+       -- y se reactivan desde Panel super › Funciones por negocio (Diego 16/12/2026).
+       WHERE b.paused_at IS NULL
        ORDER BY b.created_at ASC
     `, [uid]);
 
