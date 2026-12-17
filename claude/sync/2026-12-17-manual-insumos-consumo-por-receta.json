@@ -1,0 +1,10 @@
+[
+ {
+  "clave": "2026-12-17-manual-insumos-consumo-por-receta",
+  "tipo": "manual_seccion",
+  "capitulo": "insumos",
+  "seccion": "agrupaciones",
+  "buscar": "hasta entonces no se evalúa.",
+  "reemplazar": "hasta entonces no se evalúa.\n\nTocando el número de **Según recetas** (en el celular, tocando el insumo) ves **cuánto usó cada receta**: cuántos platos se vendieron (más las salidas de stock), cuánto lleva cada uno según su receta y el total, de la receta que más pesa a la que menos. Si un insumo pasa por un elaborado, se muestra por cuál. La suma da el «Según recetas» de la fila, así que la receta desproporcionada salta arriba: mirá su «Por unidad», que es donde suele estar la cantidad o la unidad mal cargada."
+ }
+]

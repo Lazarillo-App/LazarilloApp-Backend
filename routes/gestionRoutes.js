@@ -179,6 +179,15 @@ router.get('/insumos/consumo', responder(async (req) => {
   if (hasta && !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) throw new api.ErrorDatos('hasta: AAAA-MM-DD');
   return require('../services/consumoInsumos').consumoInsumos({ businessId: req.gestion.businessId, hasta: hasta || null });
 }));
+// Detalle de «según recetas» de un insumo (Diego 17/12/2026): cuánto aportó cada receta, en la misma
+// ventana que la fila de «A revisar». ?hasta= igual que arriba (el front manda el `hasta` que recibió).
+router.get('/insumos/consumo/:insumoId/recetas', responder(async (req) => {
+  const hasta = paramsDe(req).get('hasta');
+  if (hasta && !/^\d{4}-\d{2}-\d{2}$/.test(hasta)) throw new api.ErrorDatos('hasta: AAAA-MM-DD');
+  const insumoId = Number(req.params.insumoId);
+  if (!Number.isInteger(insumoId) || insumoId <= 0) throw new api.ErrorDatos('insumoId inválido');
+  return require('../services/consumoInsumos').consumoInsumos({ businessId: req.gestion.businessId, hasta: hasta || null, detalleInsumoId: insumoId });
+}));
 // Cierres mensuales (Diego 15/12/2026, #229): lo grabado de cada mes (food cost, teórico, personal).
 // ?calcular=AAAA-MM devuelve el cálculo de ese mes SIN grabarlo (para comparar contra la pantalla).
 router.get('/cierres', responder(async (req) => {
