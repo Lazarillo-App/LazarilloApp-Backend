@@ -359,8 +359,21 @@ function nombrePagador(p) {
  * Un pago de Mercado Pago → fila "banco" del módulo de conciliación (mismo formato que
  * parseBanco del archivo). Devuelve null si no es un ingreso aprobado.
  */
+// Préstamos de Mercado Pago (Diego 17/12/2026): la plata de un préstamo que MP le acredita al negocio llega
+// como un cobro más («Payment linked to a loan origination», pagador creditos@mercadopago.com), pero no es
+// una venta ni de un cliente. MP marca toda operación de Mercado Crédito con point_of_interaction.type
+// 'CREDITS' (las acreditaciones del préstamo y el pago de sus cuotas); la descripción y el email quedan de
+// respaldo por si algún día no manda esa marca. Vale para cualquier negocio que vincule su cuenta.
+function esPrestamoMp(p) {
+  if (!p) return false;
+  if (String(p.point_of_interaction?.type || '').toUpperCase() === 'CREDITS') return true;
+  if (/loan origination/i.test(String(p.description || ''))) return true;
+  return /^creditos@mercadopago\./i.test(String(p.payer?.email || ''));
+}
+
 function pagoAFila(p) {
   if (!p || p.status !== 'approved') return null;
+  if (esPrestamoMp(p)) return null; // un préstamo no es un cobro a conciliar con ventas
   const imp = Math.round(Number(p.transaction_amount) || 0);
   if (imp <= 0) return null;
   const f = enAR(p.date_approved || p.date_created);
@@ -759,7 +772,7 @@ async function aplicarReporte(businessId, sucursal, desde, hasta, { tokenListo, 
 // mp_pagos (raw). Las filas que leen la conciliación y Movimientos bancarios (banco, egresos,
 // devoluciones) se arman desde ahí: sumar una columna = subir VERSION_FILAS y se rearman todas las
 // filas desde lo guardado, sin volver a pedirle nada a MP (mercadopagoDiario.js).
-const VERSION_FILAS = 6; // 6 (09/12): concepto/para qué + comercio/statement_descriptor/items en salidas. 5 (07/12): destinatario y cuenta destino (#184). 4 (15/11): email del pagador. 3 (15/11): cuenta de MP por fila
+const VERSION_FILAS = 7; // 7 (17/12): los préstamos de Mercado Pago salen de los cobros. 6 (09/12): concepto/para qué + comercio/statement_descriptor/items en salidas. 5 (07/12): destinatario y cuenta destino (#184). 4 (15/11): email del pagador. 3 (15/11): cuenta de MP por fila
 const restarDiasIso = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
 
 /** Saca de lo que manda MP lo que pesa y no sirve (imágenes del QR). */
@@ -958,7 +971,7 @@ function avisarDevoluciones(businessId, filas) {
 }
 
 module.exports = {
-  VERSION_FILAS, rederivarCuenta, traerYGuardar, derivarRango,
+  VERSION_FILAS, esPrestamoMp, rederivarCuenta, traerYGuardar, derivarRango,
   configurado, urlAutorizacion, conectar, estado, desconectar, tokenVigente, filas, usarCuitDeCuenta, vincularProveedor, sincronizarBanco, aplicarReporte,
   // para tests
   _firmarEstado: firmarEstado, _verificarEstado: verificarEstado, _pagoAFila: pagoAFila, _traerCobros: traerCobros, _enAR: enAR,
