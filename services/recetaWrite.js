@@ -33,6 +33,109 @@ async function mermasExistentes(client, ids, insumoId) {
   return filtrados;
 }
 
+// ── Una receta no puede contenerse a sí misma (Diego 17/12/2026) ──
+// «No se puede poner el mismo producto dentro del producto que estoy costeando.»
+// Se rechaza el guardado (400) si un renglón es el mismo artículo/elaborado que se
+// está costeando, o si lo contiene en su propia receta (ciclo indirecto: A lleva B
+// y B lleva A), porque el costo de uno dependería del otro sin fin.
+// Para un artículo, un insumo con el mismo NOMBRE no es él mismo (reventa: la
+// receta de «Coca-Cola» es el insumo comprado «Coca-Cola»), así que eso se permite.
+function errorAutoReferencia(nombre) {
+  const err = new Error(
+    nombre
+      ? `«${nombre}» no puede ir dentro de su propia receta. Sacalo de los ingredientes para guardar.`
+      : 'Un producto no puede ir dentro de su propia receta. Sacalo de los ingredientes para guardar.'
+  );
+  err.status = 400;
+  err.code = 'receta_contiene_si_misma';
+  return err;
+}
+
+function idsDeItems(items, campo) {
+  return [...new Set((Array.isArray(items) ? items : [])
+    .filter((it) => Number(it?.cantidad || 0) !== 0)
+    .map((it) => Number(it?.[campo]))
+    .filter((n) => Number.isFinite(n) && n !== 0))];
+}
+
+/**
+ * Valida que la receta de un ELABORADO (insumoId) no lleve ese mismo insumo,
+ * ni directo ni a través de otro elaborado que lo contenga. Lanza 400 si pasa.
+ */
+async function validarElaboradoSinSiMismo({ bizId, insumoId, items, db = pool }) {
+  const id = Number(insumoId);
+  const ids = idsDeItems(items, 'supplyId').filter((n) => n > 0);
+  if (!ids.length || !Number.isFinite(id)) return;
+  let culpable = ids.includes(id) ? id : null;
+  if (culpable == null) {
+    // ¿Algún ingrediente elaborado lleva (a cualquier profundidad) a este insumo?
+    const { rows } = await db.query(
+      `WITH RECURSIVE baja(insumo_id, origen, depth) AS (
+         SELECT ri.insumo_id, r.insumo_id, 1
+           FROM recetas r JOIN receta_items ri ON ri.receta_id = r.id
+          WHERE r.business_id = $1 AND r.active AND r.insumo_id = ANY($2::int[]) AND ri.insumo_id IS NOT NULL
+         UNION
+         SELECT ri.insumo_id, b.origen, b.depth + 1
+           FROM baja b
+           JOIN recetas r ON r.insumo_id = b.insumo_id AND r.business_id = $1 AND r.active
+           JOIN receta_items ri ON ri.receta_id = r.id
+          WHERE ri.insumo_id IS NOT NULL AND b.depth < 12
+       )
+       SELECT origen FROM baja WHERE insumo_id = $3 LIMIT 1`,
+      [bizId, ids, id]
+    );
+    if (rows.length) culpable = Number(rows[0].origen);
+  }
+  if (culpable == null) return;
+  const { rows: n } = await db.query(`SELECT nombre FROM insumos WHERE id = $1 LIMIT 1`, [culpable]);
+  if (culpable === id) throw errorAutoReferencia(n[0]?.nombre);
+  const { rows: propio } = await db.query(`SELECT nombre FROM insumos WHERE id = $1 LIMIT 1`, [id]);
+  const err = errorAutoReferencia(null);
+  err.message = `«${n[0]?.nombre || 'Ese elaborado'}» ya lleva «${propio[0]?.nombre || 'este insumo'}» en su receta, así que no puede ir dentro de esta. Sacalo de los ingredientes para guardar.`;
+  throw err;
+}
+
+/**
+ * Valida que la receta de un ARTÍCULO no lleve ese mismo artículo (promos/combos),
+ * ni directo ni a través de otro artículo que lo contenga. Lanza 400 si pasa.
+ */
+async function validarArticuloSinSiMismo({ bizId, articleId, items, db = pool }) {
+  const id = Number(articleId);
+  const ids = idsDeItems(items, 'articleRefId');
+  if (!ids.length || !Number.isFinite(id)) return;
+  let culpable = ids.includes(id) ? id : null;
+  if (culpable == null) {
+    const { rows } = await db.query(
+      `WITH RECURSIVE baja(article_id, origen, depth) AS (
+         SELECT ri.article_ref_id, r.article_id, 1
+           FROM recetas r JOIN receta_items ri ON ri.receta_id = r.id
+          WHERE r.business_id = $1 AND r.active AND r.insumo_id IS NULL
+            AND r.article_id = ANY($2::bigint[]) AND ri.article_ref_id IS NOT NULL
+         UNION
+         SELECT ri.article_ref_id, b.origen, b.depth + 1
+           FROM baja b
+           JOIN recetas r ON r.article_id = b.article_id AND r.business_id = $1 AND r.active AND r.insumo_id IS NULL
+           JOIN receta_items ri ON ri.receta_id = r.id
+          WHERE ri.article_ref_id IS NOT NULL AND b.depth < 12
+       )
+       SELECT origen FROM baja WHERE article_id = $3 LIMIT 1`,
+      [bizId, ids, id]
+    );
+    if (rows.length) culpable = Number(rows[0].origen);
+  }
+  if (culpable == null) return;
+  const nombreArt = async (aid) => {
+    const { rows } = aid > 0
+      ? await db.query(`SELECT nombre FROM maxi_articles WHERE business_id = $1 AND articulo_id = $2 LIMIT 1`, [bizId, aid])
+      : await db.query(`SELECT nombre FROM app_articles WHERE business_id = $1 AND id = $2 LIMIT 1`, [bizId, Math.abs(aid)]);
+    return rows[0]?.nombre || null;
+  };
+  if (culpable === id) throw errorAutoReferencia(await nombreArt(id));
+  const err = errorAutoReferencia(null);
+  err.message = `«${(await nombreArt(culpable)) || 'Ese artículo'}» ya lleva «${(await nombreArt(id)) || 'este artículo'}» en su receta, así que no puede ir dentro de esta. Sacalo de los ingredientes para guardar.`;
+  throw err;
+}
+
 /**
  * POST /businesses/:businessId/articles/:articleId/receta — lógica real.
  */
@@ -87,6 +190,8 @@ async function writeArticleReceta({ bizId, articleId, uid, body }) {
       err.status = 400;
       throw err;
     }
+
+    await validarArticuloSinSiMismo({ bizId, articleId, items, db: client });
 
     const costoTotal = items.reduce((acc, item) => {
       const cant = Number(item.cantidad || 0);
@@ -379,6 +484,9 @@ async function writeArticleReceta({ bizId, articleId, uid, body }) {
 async function writeElaboradoReceta({ bizId, insumoId, uid, body, insumo }) {
   const client = await pool.connect();
   try {
+    // Antes de tocar nada (ni marcar el insumo como elaborado): no puede llevarse a sí mismo.
+    await validarElaboradoSinSiMismo({ bizId, insumoId, items: body?.items, db: client });
+
     if (!insumo.es_elaborado && !insumo.es_elaborado_manual) {
       await client.query(
         `UPDATE insumos SET es_elaborado_manual = TRUE, updated_at = NOW()
@@ -651,4 +759,7 @@ async function writeElaboradoReceta({ bizId, insumoId, uid, body, insumo }) {
   }
 }
 
-module.exports = { writeArticleReceta, writeElaboradoReceta };
+module.exports = {
+  writeArticleReceta, writeElaboradoReceta,
+  validarArticuloSinSiMismo, validarElaboradoSinSiMismo,
+};

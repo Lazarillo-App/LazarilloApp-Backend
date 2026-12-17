@@ -5,7 +5,7 @@ const { logAudit } = require('../services/audit/auditLog');
 const { listObservaciones, addObservacion, editObservacion, deleteObservacion } = require('../services/recetaObservaciones');
 const { getEffectiveRole } = require('../services/auth/accessControl');
 const { snapshotReceta, createOrUpdateProposal, propuestaAbiertaDe, resolverMarcasDeRevision } = require('../services/recetaProposals');
-const { writeArticleReceta } = require('../services/recetaWrite');
+const { writeArticleReceta, validarArticuloSinSiMismo } = require('../services/recetaWrite');
 const { autoVincularReceta } = require('../services/recetaAutoVinculo');
 const { avisarAbm } = require('../services/notificationService');
 
@@ -187,6 +187,9 @@ exports.saveReceta = async (req, res, next) => {
       return res.status(400).json({ ok: false, error: 'items_must_be_array' });
     }
 
+    // Ni directo ni como propuesta: un artículo no puede ir dentro de su propia receta.
+    await validarArticuloSinSiMismo({ bizId, articleId, items: req.body.items });
+
     // ── Staff: no escribe directo — queda como propuesta a revisar ──
     // (Vista Operación, Fase 3: ningún cambio de un Staff pisa la receta real
     // hasta que un admin/owner lo apruebe.)
@@ -236,7 +239,7 @@ exports.saveReceta = async (req, res, next) => {
     });
   } catch (e) {
     console.error('[saveReceta]', e);
-    if (e.status) return res.status(e.status).json({ ok: false, error: e.message });
+    if (e.status) return res.status(e.status).json({ ok: false, error: e.code || e.message, message: e.message });
     next(e);
   }
 };

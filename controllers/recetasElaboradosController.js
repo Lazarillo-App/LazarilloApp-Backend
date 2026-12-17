@@ -4,7 +4,7 @@ const { logAudit } = require('../services/audit/auditLog');
 const { listObservaciones, addObservacion, editObservacion, deleteObservacion } = require('../services/recetaObservaciones');
 const { getEffectiveRole } = require('../services/auth/accessControl');
 const { snapshotRecetaElaborado, createOrUpdateProposal, propuestaAbiertaDe, resolverMarcasDeRevision } = require('../services/recetaProposals');
-const { writeElaboradoReceta } = require('../services/recetaWrite');
+const { writeElaboradoReceta, validarElaboradoSinSiMismo } = require('../services/recetaWrite');
 const { avisarAbm } = require('../services/notificationService');
 
 async function resolveRecetaIdElaborado(insumoId, bizId) {
@@ -199,6 +199,9 @@ exports.saveRecetaElaborado = async (req, res, next) => {
     }
     const insumo = insumoRows[0];
 
+    // Ni directo ni como propuesta: un elaborado no puede ir dentro de su propia receta.
+    await validarElaboradoSinSiMismo({ bizId, insumoId, items: req.body.items });
+
     // ── Staff: no escribe directo — queda como propuesta a revisar ──
     const effectiveRole = await getEffectiveRole(uid, bizId);
     if (effectiveRole === 'staff') {
@@ -235,7 +238,7 @@ exports.saveRecetaElaborado = async (req, res, next) => {
     });
   } catch (e) {
     console.error('[saveRecetaElaborado]', e);
-    if (e.status) return res.status(e.status).json({ ok: false, error: e.message });
+    if (e.status) return res.status(e.status).json({ ok: false, error: e.code || e.message, message: e.message });
     next(e);
   }
 };
