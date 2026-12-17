@@ -459,6 +459,7 @@ exports.approveProposal = async (req, res, next) => {
     return res.json({ ok: true, proposal: updatedRows[0], receta: result.receta });
   } catch (e) {
     console.error('[approveProposal]', e);
+    if (e.code === 'receta_contiene_si_misma') return res.status(400).json({ ok: false, error: e.code, message: e.message });
     next(e);
   }
 };
