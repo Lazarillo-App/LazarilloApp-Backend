@@ -120,6 +120,10 @@ async function clientes(businessId) {
        FROM mp_pagos m
       WHERE m.business_id = $1 AND m.rol = 'cobro' AND m.estado = 'approved'
         AND m.payer_id IS NOT NULL
+        -- ni los préstamos de Mercado Pago (17/12/2026): plata que acredita MP, no una compra (ver esPrestamoMp)
+        AND COALESCE(m.raw->'point_of_interaction'->>'type', '') <> 'CREDITS'
+        AND COALESCE(m.raw->>'description', '') NOT ILIKE '%loan origination%'
+        AND COALESCE(m.payer_email, '') NOT ILIKE 'creditos@mercadopago.%'
         -- ninguna cuenta propia del negocio (con varias por sucursal, una le transfiere a la otra)
         AND m.payer_id NOT IN (SELECT mp_user_id::text FROM integraciones_mercadopago WHERE business_id = $1)
         AND (m.payer_doc IS NULL OR NOT (regexp_replace(m.payer_doc, '\\D', '', 'g') = ANY($2::text[])))

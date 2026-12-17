@@ -104,3 +104,18 @@ test('la clave de MaxiRest: primeros 9 dígitos y el último del número de oper
   assert.strictEqual(f.op, '188388539089');
   assert.strictEqual(f.claveMx, '1883885399'); // cupón del 22 de Container Bar
 });
+
+test('préstamo de Mercado Pago: no es un cobro a conciliar ni un cliente', () => {
+  const base = { id: 9, status: 'approved', transaction_amount: 10000000, date_created: '2026-04-13T10:00:00Z' };
+  const prestamo = { ...base, description: 'Payment linked to a loan origination', operation_type: 'money_transfer',
+    payment_type_id: 'account_money', payer: { email: 'creditos@mercadopago.com' }, point_of_interaction: { type: 'CREDITS' } };
+  assert.strictEqual(mp.esPrestamoMp(prestamo), true);
+  assert.strictEqual(mp._pagoAFila(prestamo), null);
+  // respaldos si MP no manda la marca CREDITS
+  assert.strictEqual(mp.esPrestamoMp({ ...base, description: 'Payment linked to a loan origination' }), true);
+  assert.strictEqual(mp.esPrestamoMp({ ...base, payer: { email: 'creditos@mercadopago.com.ar' } }), true);
+  // una venta con Point sigue siendo cobro
+  const venta = { ...base, description: 'Venta presencial', payer: { email: 'ventapresencial@mercadopago.com' }, point_of_interaction: { type: 'POINT' } };
+  assert.strictEqual(mp.esPrestamoMp(venta), false);
+  assert.notStrictEqual(mp._pagoAFila(venta), null);
+});
