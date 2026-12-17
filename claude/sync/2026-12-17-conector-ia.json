@@ -1,0 +1,29 @@
+[
+  {
+    "clave": "2026-12-17-conector-ia-01",
+    "tipo": "tarea",
+    "titulo": "Conector de IA (MCP) · Etapa 1: servidor MCP de solo lectura con funciones listas + permiso «Conectar IA»",
+    "modulo": "conexiones",
+    "prioridad": "alta",
+    "solicitante_id": 2,
+    "detalle": "Objetivo (Diego 17/12/2026): que cualquier IA (Claude primero, después ChatGPT y Gemini) se conecte al negocio en Lazarillo para responder dudas sobre los datos y ayudar a gestionar.\n\nEtapa 1:\n- Servidor MCP (librería oficial de Node, @modelcontextprotocol/sdk, transporte streamable HTTP) como servicio en Render al lado del back, ej. mcp.lazarillo.com.ar/mcp.\n- SOLO LECTURA. Nada escribe en la base ni en el POS.\n- Funciones listas que llaman a la lógica que ya existe en el back (mismos números que la app, proyección única del servidor): ventas por período y sucursal, margen por rubro, food cost de un artículo, artículos más vendidos, compras por proveedor, gastos por concepto.\n- Todo filtrado por los negocios del usuario (business_id). Multi-POS: hablar de ventas/artículos, nunca de MaxiRest.\n- Permiso nuevo «Conectar IA» en Usuarios: el dueño lo tiene por defecto; el dueño se lo da o se lo saca a quien quiera. Cada IA ve solo lo que ese usuario ve en la app (sin RRHH → sin sueldos).\n- En Usuarios: lista de quién tiene la IA conectada y desde cuándo, con botón para desconectar.\n- Primer uso: Diego como conector personalizado en su Claude (Configuración › Conectores › Agregar conector personalizado).\n- Aviso en Notificaciones al conectar/desconectar una IA."
+  },
+  {
+    "clave": "2026-12-17-conector-ia-02",
+    "tipo": "tarea",
+    "titulo": "Conector de IA (MCP) · Etapa 2: consulta libre de solo lectura + login OAuth",
+    "modulo": "conexiones",
+    "prioridad": "alta",
+    "solicitante_id": 2,
+    "detalle": "Después de la Etapa 1.\n- Consulta libre: la IA puede armar su propia consulta SQL, pero sobre VISTAS filtradas por el negocio del usuario (nunca las tablas crudas: la base es una sola para todos los clientes). Usuario de Postgres solo lectura, seguridad por fila (RLS) por business_id, tiempo máximo por consulta (statement_timeout) y tope de filas, para no trabar la base.\n- Login OAuth 2.0 estándar de MCP: al conectar se abre la pantalla de Lazarillo, inicia sesión, elige negocio y autoriza. Si el usuario no tiene el permiso «Conectar IA», no entra. Con refresh token (offline_access) para no pedir login seguido.\n- Probar a fondo la seguridad: un usuario nunca puede ver datos de otro negocio ni de áreas que no tiene habilitadas.\n- Medir con EXPLAIN ANALYZE las consultas de las funciones."
+  },
+  {
+    "clave": "2026-12-17-conector-ia-03",
+    "tipo": "tarea",
+    "titulo": "Conector de IA (MCP) · Etapa 3: publicar en el directorio de conectores de Claude (después ChatGPT y Gemini)",
+    "modulo": "conexiones",
+    "prioridad": "alta",
+    "solicitante_id": 2,
+    "detalle": "Para que aparezca listado en Claude para cualquier usuario (los conectores personalizados son solo para planes pagos; los del directorio los usa cualquiera).\n- Se manda desde el portal de envíos dentro de claude.ai (configuración de administración de la organización › Directory).\n- Requisitos que pide Anthropic: servidor remoto probado, OAuth 2.0, todas las herramientas con sus anotaciones de seguridad (readOnlyHint), cuenta de prueba con datos de ejemplo (Negocio DEMO), documentación con al menos 3 ejemplos de uso, política de privacidad y canal de soporte.\n- Después: ChatGPT (hoy servidores MCP propios en planes Business/Enterprise/Edu; para todos, publicar en su directorio de apps) y Gemini (hoy apps propias solo en EE.UU. y en inglés; cuando lo habiliten en Argentina).\n- El mismo servidor sirve para las tres; cambia solo el trámite."
+  }
+]
