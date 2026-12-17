@@ -245,6 +245,14 @@ router.get('/organizar', responder((req) => organizar.obtenerOrganizar(req.gesti
 router.put('/organizar/proveedor/:id', responder((req) => organizar.editarProveedorConcepto({ ...req.gestion, id: req.params.id, body: req.body })));
 // «Desde el banco» (Diego 19/11/2026): lo que descontó Mercado Pago y todavía no entró al tablero (informativo).
 router.get('/desde-el-banco', responder((req) => require('../services/mpCargos').sinCargar({ businessId: req.gestion.businessId, sucursal: ambito(req).sucursal, anio: entero(paramsDe(req), 'anio') })));
+// Préstamos (Diego 17/12/2026): los de Mercado Pago solos, los de otros bancos a mano. Bloque Financiación.
+const prestamos = require('../services/gestion/prestamos-api');
+router.get('/prestamos', responder((req) => prestamos.obtener({ ...ambito(req), anio: entero(paramsDe(req), 'anio') })));
+router.post('/prestamos', responder((req) => prestamos.crear({ ...req.gestion, body: req.body, actorUserId: req.user?.id })));
+router.put('/prestamos/:id', responder((req) => prestamos.editar({ ...req.gestion, id: idDe(req), body: req.body })));
+router.delete('/prestamos/:id', responder((req) => prestamos.borrar({ ...req.gestion, id: idDe(req) })));
+router.put('/prestamos-mp/:ref', responder((req) => prestamos.completarMp({ ...req.gestion, ref: req.params.ref, body: req.body, actorUserId: req.user?.id })));
+router.put('/prestamos-cuotas', responder((req) => prestamos.detallarCuota({ ...req.gestion, body: req.body })));
 router.get('/sin-rubro', responder((req) => sinRubro.obtenerSinRubro({ ...ambito(req), anio: entero(paramsDe(req), 'anio') })));
 router.put('/sin-rubro/rubro-insumo/:codigo', responder((req) => sinRubro.editarRubroInsumo({ ...req.gestion, actorUserId: req.user?.id, codigo: req.params.codigo, body: req.body })));
 router.put('/sin-rubro/insumo/:id', responder((req) => sinRubro.editarInsumo({ ...req.gestion, id: idDe(req), body: req.body })));
