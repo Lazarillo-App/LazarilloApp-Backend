@@ -369,7 +369,7 @@ router.get('/aumentos/simulacion', async (req, res, next) => {
   try {
     const businessId = req.query.business ? Number(req.query.business) : null;
     const r = await require('../services/gestion/render/aumentosHistorial')
-      .detectarAumentosHistorial({ dryRun: true, businessId, ...(req.query.hoy ? { hoy: String(req.query.hoy) } : {}) });
+      .detectarAumentosHistorial({ dryRun: true, businessId, completo: req.query.completo === '1', ...(req.query.hoy ? { hoy: String(req.query.hoy) } : {}) });
     res.json({ ok: true, lugares: r });
   } catch (e) { next(e); }
 });

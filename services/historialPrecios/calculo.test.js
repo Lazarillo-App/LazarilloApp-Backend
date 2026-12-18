@@ -102,3 +102,35 @@ describe('detección de aumentos con el historial', () => {
     assert.deepEqual(detectarSemanas(ventanas, subenSemanal), []);
   });
 });
+
+// Artículos con precio fijo salvo un aumento en una fecha (todos pesan lo mismo).
+function articulos(n, cambios) {
+  return Array.from({ length: n }, (_, k) => ({
+    codigo: String(k), grupo: 'Comida', actual: 1000,
+    historial: cambios.filter((x) => k < x.cuantos).map((x) => ({ fecha: x.fecha, precio_anterior: 1000, precio_nuevo: 1000 })),
+    peso: () => 1, cubierto: () => true,
+  }));
+}
+
+describe('aumentosPorSemana', () => {
+  it('junta las semanas seguidas de un mismo aumento y no inventa uno donde no hay cambios', () => {
+    // 30 artículos: 20 suben 5% la semana del 2/11 y 10 más la del 9/11; nada en diciembre.
+    const arts = Array.from({ length: 30 }, (_, k) => {
+      const fecha = k < 20 ? '2026-11-03' : '2026-11-10';
+      return { codigo: String(k), grupo: 'Comida', actual: 1050,
+        historial: [{ fecha, precio_anterior: 1000, precio_nuevo: 1050 }], peso: () => 1, cubierto: () => true };
+    });
+    const ev = c.aumentosPorSemana(['2026-11-02', '2026-11-09', '2026-12-07'], arts);
+    assert.equal(ev.length, 1);
+    assert.equal(ev[0].desde, '2026-11-02');
+    assert.equal(ev[0].hasta, '2026-11-09');
+    assert.equal(ev[0].fecha, '2026-11-02');
+    assert.ok(Math.abs(ev[0].pct - 0.05) < 0.002);
+  });
+  it('un cambio chico de pocos artículos no es un aumento', () => {
+    const arts = articulos(40, []);
+    arts[0].historial = [{ fecha: '2026-12-08', precio_anterior: 1000, precio_nuevo: 1100 }];
+    arts[0].actual = 1100;
+    assert.deepEqual(c.aumentosPorSemana(['2026-12-07'], arts), []);
+  });
+});
