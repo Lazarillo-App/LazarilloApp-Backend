@@ -809,7 +809,8 @@ exports.actualizar = async (req, res) => {
 
     const { rows: beforeRows } = await pool.query(
       `SELECT nombre, nombre_original, unidad_med, precio_ref, rubro, estado, nota,
-              costo_preferido, es_elaborado, codigo_maxi, origen, precio_manual_at
+              costo_preferido, es_elaborado, codigo_maxi, origen, precio_manual_at,
+              contenido_envase, unidad_envase
          FROM insumos WHERE id = $1 AND business_id = ANY($2::int[])`,
       [id, orgBizIds]
     );
@@ -917,6 +918,10 @@ exports.actualizar = async (req, res) => {
         message: 'Vale hasta la próxima compra de este insumo.',
         metadata: { kind: 'insumo_update', scope: 'insumo', ids: [Number(id)], costo_manual: true },
       });
+    } else if (cambioDatoDeCosteo(before, rows[0])) {
+      // Unidad o envase (Diego 18/12/2026): las recetas que lo usan se recalculan solas, igual que
+      // con un cambio de precio, sin tener que abrirlas y guardarlas. Llega también a los elaborados.
+      await propagarCostoInsumo(Number(id), Number(rows[0].business_id), pool);
     }
 
     await logAudit(null, {
@@ -936,6 +941,26 @@ exports.actualizar = async (req, res) => {
     res.status(500).json({ ok: false, error: e.message });
   }
 };
+
+// ¿Cambió algo del insumo que entra en el costo de sus recetas (unidad, envase o precio)?
+function cambioDatoDeCosteo(antes, despues) {
+  const txt = (v) => String(v ?? '').trim().toLowerCase();
+  const n = (v) => (v == null || v === '' ? null : Number(v));
+  return txt(antes.unidad_med) !== txt(despues.unidad_med)
+    || txt(antes.unidad_envase) !== txt(despues.unidad_envase)
+    || n(antes.contenido_envase) !== n(despues.contenido_envase)
+    || n(antes.precio_ref) !== n(despues.precio_ref);
+}
+
+// Recalcula las recetas que usan el insumo después de tocar sus equivalencias.
+async function recalcularRecetasDeInsumo(insumoId) {
+  try {
+    const { rows } = await pool.query('SELECT business_id FROM insumos WHERE id = $1', [insumoId]);
+    if (rows.length) await propagarCostoInsumo(insumoId, Number(rows[0].business_id), pool);
+  } catch (e) {
+    console.warn('[equivalencias] recalcular recetas', insumoId, e.message);
+  }
+}
 
 // GET /insumos/:id/compras — historial de compras de un insumo
 // GET /insumos/:id/compras — historial de compras de un insumo
@@ -2658,6 +2683,8 @@ exports.equivalencias_create = async (req, res) => {
        RETURNING id, insumo_id, nombre, contenido, unidad, created_at, updated_at`,
       [insumoId, nombre.trim(), Number(contenido), unidad.trim()]
     );
+    // Si alguna receta ya usaba ese nombre como unidad, ahora se costea con la equivalencia.
+    await recalcularRecetasDeInsumo(insumoId);
     // Recetas que usan EXACTAMENTE esa medida (Diego 12/11/2026): el front pregunta si se reemplazan
     // por «1 <equivalencia>». No se toca nada acá.
     let coincidencias = [];
@@ -2753,6 +2780,8 @@ exports.equivalencias_update = async (req, res) => {
     if (contenido !== undefined) { vals.push(Number(contenido)); sets.push(`contenido = $${vals.length}`); }
     if (unidad !== undefined) { vals.push(unidad.trim()); sets.push(`unidad = $${vals.length}`); }
     if (!sets.length) return res.json({ ok: true });
+    const { rows: antes } = await pool.query(
+      'SELECT nombre FROM insumo_equivalencias WHERE id = $1 AND insumo_id = $2', [eqId, insumoId]);
     vals.push(eqId, insumoId);
     const { rows } = await pool.query(
       `UPDATE insumo_equivalencias SET ${sets.join(', ')}
@@ -2761,6 +2790,16 @@ exports.equivalencias_update = async (req, res) => {
       vals
     );
     if (!rows.length) return res.status(404).json({ ok: false, error: 'Equivalencia no encontrada' });
+    // Renombrada: los renglones de receta que la usaban la siguen usando con el nombre nuevo.
+    const nombreViejo = antes[0]?.nombre;
+    if (nombreViejo && nombreViejo.trim().toLowerCase() !== rows[0].nombre.trim().toLowerCase()) {
+      await pool.query(
+        `UPDATE receta_items SET unidad = $1, updated_at = NOW()
+          WHERE insumo_id = $2 AND lower(trim(unidad)) = lower(trim($3))`,
+        [rows[0].nombre, insumoId, nombreViejo]);
+    }
+    // Contenido o unidad nuevos: las recetas que la usan se recalculan solas (Diego 18/12/2026).
+    await recalcularRecetasDeInsumo(insumoId);
     return res.json({ ok: true, data: rows[0] });
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ ok: false, error: 'Ya existe una equivalencia con ese nombre' });
