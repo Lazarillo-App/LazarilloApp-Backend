@@ -386,6 +386,8 @@ const PORT = process.env.PORT || 4000;
     require('./services/tareasUnicas/cierresRelleno').programar();
     // Unir duplicados CSV ↔ Cucina en Renato (negocio 231) — 15/12/2026.
     require('./services/tareasUnicas/renatoCucinaDuplicados').programar();
+    // Historial de precios de venta: carga hacia atrás con las ventas del kit, una vez por negocio (17/12/2026).
+    require('./services/historialPrecios/reconstruccion').programar();
   } catch (err) {
     console.error('❌ Error ejecutando migraciones:', err);
     process.exit(1);

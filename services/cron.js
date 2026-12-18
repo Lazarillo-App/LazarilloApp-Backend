@@ -452,8 +452,9 @@ function startGestionCron() {
     } catch (e) {
       console.error('[cron] ❌ error en ingesta de gestion:', e.message);
     }
-    // Aumentos de la carta (informe 12): una vez por día, después de la lectura.
-    await require('./gestion/render/aumentos').detectarAumentosDelDia();
+    // Aumentos de la carta: una vez por día, después de la lectura. Desde el 18/12/2026 con el historial
+    // de precios de cada producto (Diego 17/12/2026), no con el precio promedio cobrado.
+    await require('./gestion/render/aumentosHistorial').detectarAumentosDelDia();
   }, { timezone: tz });
 }
 

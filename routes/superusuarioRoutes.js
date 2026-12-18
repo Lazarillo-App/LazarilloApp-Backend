@@ -336,6 +336,44 @@ router.post('/negocios/:id/cucina-duplicados/unir', async (req, res, next) => {
 });
 
 // Super usuarios (Diego).
+// Historial de precios de venta (17/12/2026). Solo lectura: para revisar la carga hacia atrás y la
+// detección de aumentos de la Canasta sin escribir nada.
+router.get('/historial-precios', async (req, res, next) => {
+  try {
+    const businessId = Number(req.query.business);
+    if (!businessId) return res.status(400).json({ ok: false, error: 'falta business' });
+    const params = [businessId];
+    let filtro = '';
+    if (req.query.articulo) { params.push(Number(req.query.articulo)); filtro = ' AND articulo_id = $2'; }
+    const { rows } = await pool.query(
+      `SELECT fuente, articulo_id, fecha::text AS fecha, precio_anterior, precio_nuevo, origen, detalle
+         FROM articulo_precio_historial WHERE business_id = $1${filtro}
+        ORDER BY fecha DESC, id DESC LIMIT 500`, params);
+    const { rows: [rec] } = await pool.query(
+      'SELECT hasta::text AS hasta, filas, hecho_en, detalle - \'analizados\' AS detalle FROM articulo_precio_reconstruccion WHERE business_id = $1',
+      [businessId]);
+    res.json({ ok: true, reconstruccion: rec || null, historial: rows });
+  } catch (e) { next(e); }
+});
+router.get('/historial-precios/reconstruccion', async (req, res, next) => {
+  try {
+    const businessId = Number(req.query.business);
+    if (!businessId) return res.status(400).json({ ok: false, error: 'falta business' });
+    const codigos = req.query.articulo ? String(req.query.articulo).split(',') : null;
+    const r = await require('../services/historialPrecios/reconstruccion')
+      .reconstruirNegocio(businessId, { dryRun: true, codigos });
+    res.json({ ok: true, ...r, renglones: (r.renglones || []).slice(0, 300) });
+  } catch (e) { next(e); }
+});
+router.get('/aumentos/simulacion', async (req, res, next) => {
+  try {
+    const businessId = req.query.business ? Number(req.query.business) : null;
+    const r = await require('../services/gestion/render/aumentosHistorial')
+      .detectarAumentosHistorial({ dryRun: true, businessId, ...(req.query.hoy ? { hoy: String(req.query.hoy) } : {}) });
+    res.json({ ok: true, lugares: r });
+  } catch (e) { next(e); }
+});
+
 router.get('/', ctrl.listar);
 router.put('/:id', ctrl.cambiar);
 
