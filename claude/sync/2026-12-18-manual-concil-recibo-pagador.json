@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-18-manual-concil-recibo-pagador",
+    "tipo": "manual_seccion",
+    "capitulo": "conciliacion-bancaria",
+    "seccion": "conciliar",
+    "buscar": "- Si un ticket **no existió**",
+    "reemplazar": "- Un cobro de cuenta corriente que en el POS se hizo con **un solo recibo** (aunque pague varios tickets) es un solo pago: se cruza entero con su transferencia, y en la cuenta corriente del cliente se ve en un renglón «Recibo N» que se abre para ver cada ticket.\n- Si la cuenta corriente se bajó en el POS **días después** de que el cliente pagó, Lazarillo busca el pago hasta 30 días antes, entre las cuentas desde las que ese cliente suele pagar. Si es **exacto y hay un solo pago posible**, se concilia solo; si no, aparece como sugerencia «pagador conocido».\n- Si un ticket **no existió**"
+  }
+]
