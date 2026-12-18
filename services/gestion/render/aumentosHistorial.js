@@ -4,16 +4,28 @@
 // Ahora se mira el precio de cada producto (articulo_precio_historial: la carga hacia atrás con las
 // ventas y, desde el 18/12/2026, cada cambio de precio que se guarda). Las ventas solo se usan para
 // pesar cada artículo (lo vendido en las 8 semanas anteriores) y para saber qué artículos cuentan.
-// Mismas reglas de marca que antes (services/gestion/dashboard/aumentos.js: detectarSemanas).
+// Los aumentos se arman semana por semana (calculo.js: aumentosPorSemana).
+//
+// 18/12/2026 (Diego: «corregime todos los avisos porque quizás no sea el único que esté mal»): los
+// avisos ya anotados se ponen de acuerdo con el historial (reconciliar). Uno detectado que cae dentro
+// de un aumento queda (se le corrige el %); uno que no coincide con ningún aumento se descarta (como el
+// botón de borrar: no se pierde y se puede volver a anotar); el aumento que falta se agrega. Los cargados
+// a mano y los descartados a mano no se tocan, y un aumento cerca de ellos no se agrega. Tampoco se
+// tocan las primeras 8 semanas del historial de cada negocio (todavía no se ve bien qué precio había).
 'use strict';
 
 const pool = require('../../../config/db');
 const { consultaRender, identRender } = require('./db');
-const { detectarSemanas, dias, grupoDeRubro } = require('../dashboard/aumentos');
-const { ventanasDesdeHistorial, medirDesdeHistorial, sumarDias } = require('../../historialPrecios/calculo');
+const { grupoDeRubro } = require('../dashboard/aumentos');
+const { aumentosPorSemana, sumarDias } = require('../../historialPrecios/calculo');
+const { planificar } = require('./aumentosPlan');
 
 const T12 = 'i12_ventas_por_articulo_ranking_detallado_por_dia_';
-const DIAS_ATRAS = 400;
+const DIAS_ATRAS = 400;       // la detección de todos los días mira este tramo
+const DIAS_VENTANA = 70;      // y corrige los avisos de este tramo para atrás
+const PROTEGIDO = 56;         // días del comienzo del historial que no se juzgan
+const VERSION_CORRECCION = 1;
+const LOCK = 7_310_210;
 
 const lunes = (f) => {
   const d = new Date(`${f}T00:00:00Z`);
@@ -43,24 +55,27 @@ async function rubros(esquema) {
 }
 
 /** Arma los artículos de un lugar (negocio + pdv) para las cuentas de calculo.js. */
-async function articulosDelLugar(o, hoy) {
+async function articulosDelLugar(o, hoy, { completo = false } = {}) {
   const { rows: [rec] } = await pool.query(
     `SELECT hasta::text AS hasta, detalle FROM articulo_precio_reconstruccion WHERE business_id = $1`, [o.business_id]);
   if (!rec) return null; // sin la carga hacia atrás no hay con qué comparar
+  const { rows: hist } = await pool.query(
+    `SELECT articulo_id::text AS c, fecha::text AS fecha, precio_anterior::float8 AS precio_anterior,
+            precio_nuevo::float8 AS precio_nuevo
+       FROM articulo_precio_historial WHERE business_id = $1 AND fuente = 'maxi'
+      ORDER BY articulo_id, fecha, id`, [o.business_id]);
+  if (!hist.length) return null;
+  const inicio = hist.reduce((m, h) => (h.fecha < m ? h.fecha : m), hist[0].fecha);
+  const limite = completo ? inicio : sumarDias(hoy, -DIAS_ATRAS);
   const analizados = new Set((rec.detalle?.analizados || []).map(String));
-  const desde = sumarDias(hoy, -DIAS_ATRAS - 70);
-  const [ventas, rub, precios, hist] = await Promise.all([
-    ventasSemanales(o.esquema, o.pdv, desde),
+  const [ventas, rub, precios] = await Promise.all([
+    ventasSemanales(o.esquema, o.pdv, sumarDias(limite, -70)),
     rubros(o.esquema).catch(() => new Map()),
     pool.query('SELECT articulo_id::text AS c, precio::float8 AS precio FROM maxi_articles WHERE business_id = $1 AND precio > 0', [o.business_id]),
-    pool.query(`SELECT articulo_id::text AS c, fecha::text AS fecha, precio_anterior::float8 AS precio_anterior,
-                       precio_nuevo::float8 AS precio_nuevo
-                  FROM articulo_precio_historial WHERE business_id = $1 AND fuente = 'maxi'
-                 ORDER BY articulo_id, fecha, id`, [o.business_id]),
   ]);
   const actual = new Map(precios.rows.map((r) => [r.c, Number(r.precio)]));
   const historial = new Map();
-  for (const h of hist.rows) {
+  for (const h of hist) {
     if (!historial.has(h.c)) historial.set(h.c, []);
     historial.get(h.c).push(h);
   }
@@ -83,67 +98,116 @@ async function articulosDelLugar(o, hoy) {
       cubierto: (w) => w >= rec.hasta || analizados.has(c),
     });
   }
-  // Semanas candidatas: las que tienen cambios de precio y la anterior a cada una.
-  const limite = sumarDias(hoy, -DIAS_ATRAS);
-  const semanas = new Set();
-  for (const h of hist.rows) {
-    if (h.fecha < limite || h.fecha > hoy) continue;
-    const w = lunes(h.fecha);
-    semanas.add(w); semanas.add(sumarDias(w, -7));
+  const semanas = [...new Set(hist.filter((h) => h.fecha >= limite && h.fecha <= hoy).map((h) => lunes(h.fecha)))].sort();
+  return { articulos, semanas, protegido: sumarDias(inicio, PROTEGIDO) };
+}
+
+const comoObjeto = (d) => {
+  let x = d;
+  if (typeof x === 'string') { try { x = JSON.parse(x); } catch { x = null; } }
+  return x && typeof x === 'object' && !Array.isArray(x) ? x : {};
+};
+
+/** Aplica las acciones de planificar en gestion_aumentos_precio. */
+async function aplicar(cliente, lugar, acciones, hoy) {
+  for (const a of acciones) {
+    const corregido = { el: hoy };
+    if (a.accion === 'corrige') {
+      const { rows: [f] } = await cliente.query('SELECT detalle FROM gestion_aumentos_precio WHERE id = $1', [a.id]);
+      const det = { ...a.detalle, fuente: 'historial', desde: a.desde, hasta: a.hasta, cambios: a.cambios,
+        corregido: { ...corregido, antes: { fecha: a.antes.fecha, pct: a.antes.pct, provisorio: a.antes.provisorio, detalle: comoObjeto(f?.detalle) } } };
+      await cliente.query(
+        `UPDATE gestion_aumentos_precio SET fecha = $2::date, pct = $3, provisorio = $4, detalle = $5::jsonb
+          WHERE id = $1 AND origen = 'detectado' AND NOT descartado`,
+        [a.id, a.fecha, a.pct, a.provisorio, JSON.stringify(det)]);
+    } else if (a.accion === 'descarta') {
+      const { rows: [f] } = await cliente.query('SELECT detalle FROM gestion_aumentos_precio WHERE id = $1', [a.id]);
+      const det = { ...comoObjeto(f?.detalle), corregido: { ...corregido, motivo: a.motivo } };
+      await cliente.query(
+        `UPDATE gestion_aumentos_precio SET descartado = true, detalle = $2::jsonb
+          WHERE id = $1 AND origen = 'detectado' AND NOT descartado`,
+        [a.id, JSON.stringify(det)]);
+    } else if (a.accion === 'agrega') {
+      const det = { ...a.detalle, fuente: 'historial', desde: a.desde, hasta: a.hasta, cambios: a.cambios };
+      const r = await cliente.query(
+        `INSERT INTO gestion_aumentos_precio (business_id, branch_id, fecha, origen, pct, detalle, provisorio)
+         VALUES ($1, $2, $3::date, 'detectado', $4, $5::jsonb, $6) ON CONFLICT DO NOTHING RETURNING id`,
+        [lugar.businessId, lugar.branchId, a.fecha, a.pct, JSON.stringify(det), a.provisorio]);
+      a.id = r.rows[0]?.id ?? null;
+    }
   }
-  return { articulos, semanas: [...semanas].sort() };
 }
 
 /**
- * Por lugar, las fechas detectadas y qué se anotaría/anotó. Con dryRun no escribe nada.
- * Al escribir: no vuelve a agregar un aumento que se sacó a mano (descartado), no toca los cargados a
- * mano salvo para completar un % vacío, y de los detectados solo actualiza los provisorios.
+ * Por lugar, los aumentos del historial y qué se cambió (o cambiaría, con dryRun) en los avisos.
+ * completo: corrige todos los avisos desde el comienzo del historial; si no, los de las últimas 10 semanas.
  */
-async function detectarAumentosHistorial({ hoy = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10), dryRun = false, businessId = null } = {}) {
+async function detectarAumentosHistorial({ hoy = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10), dryRun = false, businessId = null, completo = false, soloPendientes = false } = {}) {
   const { rows: origenes } = await pool.query(
-    `SELECT esquema, pdv, business_id::int AS business_id, branch_id FROM gestion_render_origenes
-      WHERE activo AND ($1::int IS NULL OR business_id = $1) ORDER BY id`, [businessId]);
+    `SELECT o.esquema, o.pdv, o.business_id::int AS business_id, o.branch_id FROM gestion_render_origenes o
+      WHERE o.activo AND ($1::int IS NULL OR o.business_id = $1)
+        AND (NOT $2 OR NOT EXISTS (SELECT 1 FROM gestion_aumentos_correccion c
+                                    WHERE c.business_id = o.business_id AND c.branch_id IS NOT DISTINCT FROM o.branch_id
+                                      AND c.version >= $3))
+      ORDER BY o.id`, [businessId, soloPendientes, VERSION_CORRECCION]);
   const out = [];
   for (const o of origenes) {
     const lugar = { pdv: o.pdv, businessId: o.business_id, branchId: o.branch_id == null ? null : Number(o.branch_id) };
-    const datos = await articulosDelLugar(o, hoy);
-    if (!datos) { out.push({ ...lugar, sinHistorial: true, detectados: [], nuevos: [] }); continue; }
-    const { ventanas, subenSemanal } = ventanasDesdeHistorial(datos.semanas, datos.articulos);
-    const fechas = detectarSemanas(ventanas, subenSemanal);
-    const medidos = [];
-    const nuevos = [];
-    for (const f of fechas) {
-      const { pct, detalle } = medirDesdeHistorial(f, datos.articulos);
-      const provisorio = dias(f, hoy) < 28; // todavía no pasaron las 4 semanas que se miran después
-      medidos.push({ fecha: f, pct, detalle, provisorio });
-      if (dryRun) continue;
-      const det = JSON.stringify({ ...detalle, fuente: 'historial' });
-      const { rows: cerca } = await pool.query(
-        `SELECT fecha::text AS fecha, descartado, origen, provisorio, pct FROM gestion_aumentos_precio
-          WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $2 AND ABS(fecha - $3::date) <= 7
-          ORDER BY ABS(fecha - $3::date)`,
-        [lugar.businessId, lugar.branchId, f]);
-      if (cerca.some((c) => c.descartado)) continue; // lo sacaron a mano: no se vuelve a agregar
-      if (cerca.length) {
-        await pool.query(
-          `UPDATE gestion_aumentos_precio SET pct = $4, detalle = $5::jsonb, provisorio = $6
-            WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $2 AND fecha = $3::date
-              AND ((origen = 'detectado' AND provisorio) OR pct IS NULL)`,
-          [lugar.businessId, lugar.branchId, cerca[0].fecha, pct, det, provisorio]);
-      } else {
-        const r = await pool.query(
-          `INSERT INTO gestion_aumentos_precio (business_id, branch_id, fecha, origen, pct, detalle, provisorio)
-           VALUES ($1, $2, $3::date, 'detectado', $4, $5::jsonb, $6) ON CONFLICT DO NOTHING`,
-          [lugar.businessId, lugar.branchId, f, pct, det, provisorio]);
-        if (r.rowCount) nuevos.push(f);
+    const datos = await articulosDelLugar(o, hoy, { completo });
+    if (!datos) { out.push({ ...lugar, sinHistorial: true, eventos: [], acciones: [] }); continue; }
+    const eventos = aumentosPorSemana(datos.semanas, datos.articulos);
+    const cliente = await pool.connect();
+    try {
+      await cliente.query('BEGIN');
+      const { rows: filas } = await cliente.query(
+        `SELECT id, fecha::text AS fecha, origen, pct::float8 AS pct, provisorio, descartado, detalle FROM gestion_aumentos_precio
+          WHERE business_id = $1 AND branch_id IS NOT DISTINCT FROM $2 ORDER BY fecha FOR UPDATE`,
+        [lugar.businessId, lugar.branchId]);
+      const desde = completo ? datos.protegido : sumarDias(hoy, -DIAS_VENTANA);
+      const acciones = planificar(eventos, filas, { desde, protegido: datos.protegido, hoy });
+      if (!dryRun) {
+        await aplicar(cliente, lugar, acciones, hoy);
+        if (completo) {
+          await cliente.query(
+            `INSERT INTO gestion_aumentos_correccion (business_id, branch_id, version, cambios)
+             VALUES ($1, $2, $3, $4::jsonb)
+             ON CONFLICT (business_id, branch_id) DO UPDATE SET version = EXCLUDED.version, hecho_en = now(), cambios = EXCLUDED.cambios`,
+            [lugar.businessId, lugar.branchId, VERSION_CORRECCION, JSON.stringify(acciones.filter((a) => a.accion !== 'queda'))]);
+        }
       }
+      await cliente.query(dryRun ? 'ROLLBACK' : 'COMMIT');
+      out.push({ ...lugar, eventos, acciones });
+    } catch (e) {
+      await cliente.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      cliente.release();
     }
-    out.push({
-      ...lugar, detectados: fechas, nuevos, medidos,
-      ...(dryRun ? { ventanas: ventanas.filter((v) => v.n >= 5).sort((a, b) => (a.semana < b.semana ? -1 : 1)) } : {}),
-    });
   }
   return out;
+}
+
+const resumenAcciones = (acciones) => acciones.filter((a) => a.accion !== 'queda')
+  .map((a) => `${a.accion} ${a.antes?.fecha && a.antes.fecha !== a.fecha ? `${a.antes.fecha}→` : ''}${a.fecha}${a.pct != null ? ` ${(a.pct * 100).toFixed(1)}%` : ''}`);
+
+/** Una sola vez por lugar (y por versión): corrige todos los avisos con el historial. */
+async function corregirAvisos() {
+  const cliente = await pool.connect();
+  let conLock = false;
+  try {
+    const { rows: [l] } = await cliente.query('SELECT pg_try_advisory_lock($1) AS ok', [LOCK]);
+    conLock = l.ok;
+    if (!conLock) return [];
+    const r = await detectarAumentosHistorial({ completo: true, soloPendientes: true });
+    for (const x of r) {
+      if (x.sinHistorial) continue;
+      console.log(`[aumentos] corrección ${x.pdv} (negocio ${x.businessId}): ${resumenAcciones(x.acciones).join(', ') || 'sin cambios'}`);
+    }
+    return r;
+  } finally {
+    if (conLock) await cliente.query('SELECT pg_advisory_unlock($1)', [LOCK]).catch(() => {});
+    cliente.release();
+  }
 }
 
 // Una vez por día. Antes completa la carga hacia atrás de los negocios que falten.
@@ -154,9 +218,10 @@ async function detectarAumentosDelDia() {
   ultimoDia = hoy;
   try {
     await require('../../historialPrecios/reconstruccion').reconstruirPendientes();
+    await corregirAvisos();
     const r = await detectarAumentosHistorial({ hoy });
-    const conNuevos = r.filter((x) => x.nuevos.length);
-    console.log(`[gestion] aumentos (historial): ${r.length} lugares${conNuevos.length ? `, nuevos ${JSON.stringify(conNuevos.map((x) => ({ pdv: x.pdv, nuevos: x.nuevos })))}` : ', sin nuevos'}`);
+    const cambios = r.map((x) => ({ pdv: x.pdv, cambios: resumenAcciones(x.acciones || []) })).filter((x) => x.cambios.length);
+    console.log(`[gestion] aumentos (historial): ${r.length} lugares${cambios.length ? `, ${JSON.stringify(cambios)}` : ', sin cambios'}`);
     return r;
   } catch (e) {
     ultimoDia = null;
@@ -165,4 +230,17 @@ async function detectarAumentosDelDia() {
   }
 }
 
-module.exports = { detectarAumentosHistorial, detectarAumentosDelDia, lunes };
+function programar() {
+  // Después de la carga hacia atrás (reconstruccion.programar corre a los 90 s del arranque).
+  setTimeout(async () => {
+    try {
+      await require('../../historialPrecios/reconstruccion').reconstruirPendientes();
+      const r = await corregirAvisos();
+      for (const x of r) if (!x.sinHistorial) await require('./canastaLog').registrar(x.businessId, x.branchId).catch((e) => console.error('[aumentos] canasta', e?.message || e));
+    } catch (e) {
+      console.error('[aumentos] corrección', e?.message || e);
+    }
+  }, 150_000).unref?.();
+}
+
+module.exports = { detectarAumentosHistorial, detectarAumentosDelDia, corregirAvisos, planificar, programar, lunes, VERSION_CORRECCION };

@@ -244,3 +244,71 @@ function medirDesdeHistorial(w, articulos) {
 
 module.exports.ventanasDesdeHistorial = ventanasDesdeHistorial;
 module.exports.medirDesdeHistorial = medirDesdeHistorial;
+
+/**
+ * Aumentos de la carta semana por semana (Diego 18/12/2026: «corregime todos los avisos»). Las ventanas
+ * de 4 semanas de arriba juntaban dos aumentos cercanos en uno (Comercio ago-25 y sep-25) y la fecha
+ * podía caer en una semana sin cambios. Acá, para cada semana w (lunes): cuánto cambió el precio de la
+ * carta entre el domingo anterior y el domingo de esa semana, pesando cada artículo por lo vendido en las
+ * 8 semanas anteriores. Las semanas seguidas que suben (≥ 0,3%) forman un aumento (los locales cambian
+ * la carta de a partes, en 2 o 3 semanas) si en total la carta subió ≥ 1,5% con al menos 3 artículos,
+ * o ≥ 1% con 20 artículos o más (una tanda grande de cambios chicos). La fecha es la semana que más subió.
+ *  semanas: lunes a mirar (todas las que tienen cambios). articulos: como en ventasDesdeHistorial.
+ *  Devuelve [{ fecha, desde, hasta, pct, detalle: { grupo: pct }, cambios }].
+ */
+const AUM = { semanaMin: 0.003, total: 0.015, minArticulos: 3, tanda: 20, totalTanda: 0.01 };
+
+function cambioCarta(articulos, w, desde, hasta) {
+  const antes = sumarDias(desde, -1);
+  const despues = sumarDias(hasta, 6);
+  let peso = 0; let suma = 0; let cambios = 0;
+  const grupos = new Map();
+  for (const a of articulos) {
+    const pe = a.peso(w);
+    if (!(pe > 0) || !a.cubierto(desde)) continue;
+    const p0 = precioEnFecha(a.historial, antes, a.actual);
+    const p1 = precioEnFecha(a.historial, despues, a.actual);
+    if (!(p0 > 0) || !(p1 > 0)) continue;
+    const r = p1 / p0;
+    if (r < 0.5 || r > 2) continue;
+    peso += pe; suma += pe * (r - 1);
+    if (r > 1 + OPC.tolerancia) cambios++;
+    const g = grupos.get(a.grupo) || { peso: 0, suma: 0, n: 0 };
+    g.peso += pe; g.suma += pe * (r - 1); g.n++;
+    grupos.set(a.grupo, g);
+  }
+  const detalle = {};
+  for (const [grupo, g] of grupos) if (g.n >= 5 && g.peso > 0) detalle[grupo] = g.suma / g.peso;
+  return { pct: peso > 0 ? suma / peso : 0, cambios, detalle };
+}
+
+function aumentosPorSemana(semanas, articulos, opc = AUM) {
+  const ws = [...new Set(semanas)].sort();
+  const sem = ws.map((w) => ({ w, ...cambioCarta(articulos, w, w, w) }));
+  const out = [];
+  let tramo = [];
+  const cerrar = () => {
+    if (!tramo.length) return;
+    const desde = tramo[0].w; const hasta = tramo[tramo.length - 1].w;
+    const total = cambioCarta(articulos, desde, desde, hasta);
+    const pico = tramo.reduce((m, s) => (s.pct > m.pct ? s : m), tramo[0]);
+    if ((total.pct >= opc.total && total.cambios >= opc.minArticulos)
+        || (total.pct >= opc.totalTanda && total.cambios >= opc.tanda)) {
+      out.push({ fecha: pico.w, desde, hasta, pct: total.pct, detalle: total.detalle, cambios: total.cambios });
+    }
+    tramo = [];
+  };
+  for (const s of sem) {
+    const sigue = tramo.length && diasEntre(tramo[tramo.length - 1].w, s.w) === 7;
+    if (s.pct >= opc.semanaMin) {
+      if (!sigue) cerrar();
+      tramo.push(s);
+    } else cerrar();
+  }
+  cerrar();
+  return out;
+}
+
+module.exports.AUM = AUM;
+module.exports.cambioCarta = cambioCarta;
+module.exports.aumentosPorSemana = aumentosPorSemana;

@@ -388,6 +388,8 @@ const PORT = process.env.PORT || 4000;
     require('./services/tareasUnicas/renatoCucinaDuplicados').programar();
     // Historial de precios de venta: carga hacia atrás con las ventas del kit, una vez por negocio (17/12/2026).
     require('./services/historialPrecios/reconstruccion').programar();
+    // Avisos de aumento de la Canasta corregidos con el historial de precios, una vez por lugar (18/12/2026).
+    require('./services/gestion/render/aumentosHistorial').programar();
   } catch (err) {
     console.error('❌ Error ejecutando migraciones:', err);
     process.exit(1);
