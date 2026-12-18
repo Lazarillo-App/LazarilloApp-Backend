@@ -13,6 +13,9 @@ const { consultaRender, identRender } = require('../gestion/render/db');
 const { reconstruirArticulo } = require('./calculo');
 
 const LOCK = 7_310_209;
+// Si cambia la forma de reconstruir, subir VERSION: los negocios hechos con una versión anterior se
+// rearman (se reemplazan solo sus renglones 'reconstruido'; los cambios anotados al guardar quedan).
+const VERSION = 2;
 const FAMILIAS = [
   { prefijo: 'i12s_ventas_por_articulo_por_servicio_', canal: 'servicio' },
   { prefijo: 'i12t_ventas_por_articulo_por_turno_', canal: 'turno' },
@@ -30,7 +33,7 @@ async function tablasDeVentas(esquema) {
       [esquema, `${fam.prefijo}%`]);
     const conDatos = [];
     for (const { t } of ts) {
-      if (!/^\D*\d{4}$/.test(t)) continue;
+      if (!/_\d{4}$/.test(t)) continue; // tablas anuales (i12s_..._2025)
       const [{ hay }] = await consultaRender(`SELECT EXISTS (SELECT 1 FROM ${identRender(esquema)}.${identRender(t)}) AS hay`);
       if (hay === true || hay === 't') conDatos.push(t);
     }
@@ -107,6 +110,9 @@ async function reconstruirNegocio(businessId, { hasta = hoyAr(), dryRun = false,
   const cliente = await pool.connect();
   try {
     await cliente.query('BEGIN');
+    await cliente.query(
+      `DELETE FROM articulo_precio_historial WHERE business_id = $1 AND fuente = 'maxi' AND origen = 'reconstruido'`,
+      [businessId]);
     for (let i = 0; i < renglones.length; i += 500) {
       const lote = renglones.slice(i, i + 500);
       await cliente.query(`
@@ -123,7 +129,7 @@ async function reconstruirNegocio(businessId, { hasta = hoyAr(), dryRun = false,
       VALUES ($1, $2::date, $3, $4::jsonb)
       ON CONFLICT (business_id) DO UPDATE SET hasta = EXCLUDED.hasta, filas = EXCLUDED.filas,
         detalle = EXCLUDED.detalle, hecho_en = now()`,
-    [businessId, hasta, renglones.length, JSON.stringify({ ...resumen, analizados })]);
+    [businessId, hasta, renglones.length, JSON.stringify({ ...resumen, version: VERSION, analizados })]);
     await cliente.query('COMMIT');
   } catch (e) {
     await cliente.query('ROLLBACK').catch(() => {});
@@ -144,8 +150,10 @@ async function reconstruirPendientes() {
     if (!conLock) return [];
     const { rows } = await pool.query(`
       SELECT DISTINCT o.business_id::int AS id FROM gestion_render_origenes o
-       WHERE o.activo AND NOT EXISTS (SELECT 1 FROM articulo_precio_reconstruccion r WHERE r.business_id = o.business_id)
-       ORDER BY 1`);
+       WHERE o.activo AND NOT EXISTS (SELECT 1 FROM articulo_precio_reconstruccion r
+                                       WHERE r.business_id = o.business_id
+                                         AND COALESCE((r.detalle->>'version')::int, 0) >= $1)
+       ORDER BY 1`, [VERSION]);
     const out = [];
     for (const { id } of rows) {
       try {
@@ -170,4 +178,4 @@ function programar() {
   }, 90_000).unref?.();
 }
 
-module.exports = { programar, reconstruirPendientes, reconstruirNegocio, ventasExactas };
+module.exports = { VERSION, programar, reconstruirPendientes, reconstruirNegocio, ventasExactas };
