@@ -4,6 +4,7 @@
 const { sql, db } = require('./db');
 const { ErrorDatos } = require('./dashboard/resultados-api');
 const { calcularFinanciacion, costoTotal } = require('./prestamos-calc');
+const { copiasExcluidas } = require('./dashboard/duplicados');
 
 const CREDITS = sql`m.raw->'point_of_interaction'->>'type' = 'CREDITS'`;
 // Mercado Crédito como proveedor: mismo CUIT que Mercado Pago, con «crédito» en el nombre.
@@ -55,7 +56,11 @@ async function obtener({ businessId, organizationId, sucursal, anio }) {
   const desde = `${y}-01-01`;
   const prestamos = await cargarPrestamos(businessId, sucursal);
   const provsManual = [...new Set(prestamos.filter((p) => p.origen === 'manual' && p.proveedorCod).map((p) => p.proveedorCod))];
-  const [debitos, detalles, facturas, pagos] = await Promise.all([
+  // Facturas cargadas dos veces (mismo número a dos proveedores) cuentan una sola vez, como en el Panel.
+  const excluidas = await copiasExcluidas({ businessId, organizationId });
+  const fechaC = sql`COALESCE(c."fechaManual", c.fecha)`;
+  const delAnio = sql`${fechaC} >= ${desde}::date AND ${fechaC} < ${desde}::date + interval '1 year'`;
+  const [debitos, detalles, facturas, pagos, intereses] = await Promise.all([
     db.many(sql`
       SELECT m.mp_id::text AS ref, to_char(m.fecha, 'YYYY-MM-DD') AS fecha, m.importe::float8 AS importe
         FROM mp_pagos m
@@ -70,6 +75,7 @@ async function obtener({ businessId, organizationId, sucursal, anio }) {
        WHERE c.business_id = ${businessId} AND ${filtroBranch('c.branch_id', sucursal)}
          AND COALESCE(c."fechaManual", c.fecha) >= ${desde}::date AND COALESCE(c."fechaManual", c.fecha) < ${desde}::date + interval '1 year'
          AND (${ES_MC_PROV} OR c.proveedor ~* 'mercado\\s*cr[eé]dito')
+         AND NOT (c."rowId" = ANY(${excluidas}::text[]))
        GROUP BY 1`),
     // Pagos ya cargados (Financiera) a Mercado Crédito o al proveedor de un préstamo cargado a mano.
     db.many(sql`
@@ -81,6 +87,18 @@ async function obtener({ businessId, organizationId, sucursal, anio }) {
          AND COALESCE(p."fechaPagoManual", p."fechaPago") < ${desde}::date + interval '1 year'
          AND (${ES_MC_PROV} OR p.proveedor ~* 'mercado\\s*cr[eé]dito' OR p."codPro" = ANY(${provsManual}::text[]))
        GROUP BY 1`),
+    // Intereses de préstamos ya cargados como gasto a otro proveedor (p. ej. «Iva+interes Prestamo Mercado Pago»
+    // en gastos varios): ya están en el económico, no se suman de nuevo.
+    db.many(sql`
+      SELECT EXTRACT(MONTH FROM ${fechaC})::int AS mes, SUM(COALESCE(c."importeManual", c.importe))::float8 AS importe
+        FROM gestion_compras c
+        LEFT JOIN gestion_proveedores pr ON pr.organization_id = ${organizationId} AND pr.codigo = c.codigo
+       WHERE c.business_id = ${businessId} AND ${filtroBranch('c.branch_id', sucursal)} AND ${delAnio}
+         AND NOT (${ES_MC_PROV}) AND COALESCE(c.proveedor, '') !~* 'mercado\\s*cr[eé]dito'
+         AND NOT (c."rowId" = ANY(${excluidas}::text[]))
+         AND (COALESCE(c."observacManual", c.observac, '') || ' ' || COALESCE(c.detalle, '')) ~* 'pr[eé]stamo'
+         AND (COALESCE(c."observacManual", c.observac, '') || ' ' || COALESCE(c.detalle, '')) ~* 'inter[eé]s'
+       GROUP BY 1`),
   ]);
   const porMes = (filas) => Object.fromEntries(filas.filter((f) => f.mes).map((f) => [f.mes, f.importe]));
   const calc = calcularFinanciacion({
@@ -90,6 +108,7 @@ async function obtener({ businessId, organizationId, sucursal, anio }) {
     detalles: Object.fromEntries(detalles.map((d) => [d.cuota_ref, d])),
     facturasMC: porMes(facturas),
     pagosCargados: porMes(pagos),
+    interesesCargados: porMes(intereses),
   });
   return { ...calc, prestamos };
 }

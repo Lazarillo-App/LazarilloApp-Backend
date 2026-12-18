@@ -72,14 +72,16 @@ function tasaMercadoPago(prestamosMp, debitosPorMes, facturasPorMes) {
   return { tasa: null, fuente: null };
 }
 
-const vacio = () => ({ recibido: 0, cuotas: 0, costo: 0, capital: 0, sinSeparar: 0, yaEnEgresos: 0, facturasMC: 0, costoEconomico: 0 });
+const vacio = () => ({ recibido: 0, cuotas: 0, costo: 0, capital: 0, sinSeparar: 0, yaEnEgresos: 0, facturasMC: 0, interesesCargados: 0, costoEconomico: 0 });
 
 // prestamos: [{ id, origen: 'manual'|'mp', ref, fecha, recibido, total, cuotas, entidad }] (todos los años)
 // debitosMp: [{ ref, fecha, importe }] del año
 // detalles: { [ref]: { interes, impuestos } }
 // facturasMC: { [mes]: importe } — facturas de Mercado Crédito del año (ya en el económico)
 // pagosCargados: { [mes]: importe } — pagos a Mercado Crédito o al proveedor de un préstamo, ya en egresos de la Financiera
-function calcularFinanciacion({ anio, prestamos = [], debitosMp = [], detalles = {}, facturasMC = {}, pagosCargados = {} }) {
+// interesesCargados: { [mes]: importe } — intereses de préstamos ya cargados como gasto (p. ej. «gastos varios»);
+//   ya están en el económico, así que se descuentan del costo estimado. No entran en la tasa.
+function calcularFinanciacion({ anio, prestamos = [], debitosMp = [], detalles = {}, facturasMC = {}, pagosCargados = {}, interesesCargados = {} }) {
   const y = String(anio);
   const meses = {};
   for (let m = 1; m <= 12; m++) meses[m] = vacio();
@@ -130,7 +132,8 @@ function calcularFinanciacion({ anio, prestamos = [], debitosMp = [], detalles =
     // Lo que el bloque suma al económico: el costo de las cuotas menos lo que ya está por facturas.
     const costoMp = costoMpMes[m] || 0;
     const costoOtros = mm.costo - costoMp;
-    mm.costoEconomico = r2(costoOtros + Math.max(0, costoMp - mm.facturasMC));
+    mm.interesesCargados = r2(interesesCargados[m] || 0);
+    mm.costoEconomico = r2(Math.max(0, costoOtros + Math.max(0, costoMp - mm.facturasMC) - mm.interesesCargados));
     // Lo ya cargado como pago no se vuelve a restar en la Financiera (nunca más que las cuotas).
     mm.yaEnEgresos = r2(Math.min(pagosCargados[m] || 0, mm.cuotas));
   }
