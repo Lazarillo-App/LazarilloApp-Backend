@@ -70,3 +70,18 @@ test('los pagos ya cargados en egresos no se restan dos veces', () => {
   const r = calcularFinanciacion({ anio: 2026, debitosMp: [{ ref: '11', fecha: '2026-10-01', importe: 100 }], pagosCargados: { 10: 250 } });
   assert.equal(r.meses[10].yaEnEgresos, 100);
 });
+
+test('los intereses ya cargados como gasto no se suman dos veces al económico, ni cambian la tasa', () => {
+  const base = {
+    anio: 2026,
+    prestamos: [{ origen: 'mp', ref: 'loan-1', fecha: '2026-01-10', recibido: 800 }],
+    debitosMp: [{ ref: '11', fecha: '2026-03-01', importe: 100 }, { ref: '12', fecha: '2026-04-01', importe: 100 }, { ref: '13', fecha: '2026-09-01', importe: 100 }],
+    facturasMC: { 9: 50 },
+  };
+  const r = calcularFinanciacion({ ...base, interesesCargados: { 3: 20, 4: 80 } });
+  assert.equal(r.tasaMp, calcularFinanciacion(base).tasaMp);
+  assert.equal(r.meses[3].costo, 50);
+  assert.equal(r.meses[3].interesesCargados, 20);
+  assert.equal(r.meses[3].costoEconomico, 30);
+  assert.equal(r.meses[4].costoEconomico, 0); // lo cargado cubre más que lo estimado: nunca negativo
+});
