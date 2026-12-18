@@ -32,6 +32,10 @@
 //   { clave, tipo: 'manual_seccion', capitulo, seccion, campo?, buscar, reemplazar }
 //      → corrige el texto de una sección del Manual (manual_capitulos.secciones[id = seccion]);
 //        campo por defecto 'texto'. Si buscar no está (alguien ya lo editó), no toca nada.
+//   { clave, tipo: 'pedido_respuesta', id, texto, estado? }
+//      → contesta un pedido de cliente como el equipo (Panel super › Pedidos › Responder: lo ve en el
+//        chat y le llega por mail) y, si viene estado, lo cambia (ej. 'resuelto'). Es la regla de la
+//        Guía «al resolver un pedido se le responde con la solución» (18/12/2026).
 'use strict';
 
 const fs = require('fs');
@@ -134,6 +138,16 @@ async function aplicar(e) {
     await pool.query('UPDATE manual_capitulos SET secciones = $2::jsonb, updated_at = NOW(), updated_by = $3 WHERE id = $1',
       [e.capitulo, JSON.stringify(secciones), CLAUDE_USER_ID]);
     return { id: e.capitulo };
+  }
+  if (e.tipo === 'pedido_respuesta') {
+    const soporte = require('./soporteService');
+    const r = await soporte.responderEquipo(Number(e.id), CLAUDE_USER_ID, e.texto, false);
+    if (r?.error) return r;
+    if (e.estado) {
+      const c = await soporte.actualizarPedido(Number(e.id), { estado: e.estado });
+      if (c?.error) return c;
+    }
+    return { id: Number(e.id) };
   }
   return { error: 'tipo_desconocido' };
 }

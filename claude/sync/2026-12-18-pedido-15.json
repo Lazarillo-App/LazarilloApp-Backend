@@ -1,0 +1,16 @@
+[
+  {
+    "clave": "2026-12-18-pedido-15-respuesta",
+    "tipo": "pedido_respuesta",
+    "id": 15,
+    "texto": "Hola Lautaro, gracias por avisar. Ya está arreglado en testing.\n\nQué pasaba: si estabas en Conciliación del Bar y pasabas a FC sin salir de la pantalla, no traía las ventas del POS hasta recargar la página.\n\nAhora las trae solas al cambiar de negocio o de sucursal. ¿Lo podés probar? Entrá a Conciliación en el Bar, pasá a FC y después cambiá entre Ramos y San Justo, sin recargar. Fijate que aparezcan las ventas de los últimos días.",
+    "estado": "resuelto"
+  },
+  {
+    "clave": "2026-12-18-tarea-210-hecha",
+    "tipo": "cambio",
+    "id": 210,
+    "estado": "hecha",
+    "nota": "Hecha (18/12/2026): front #722 (Conciliación espera los datos del negocio y sucursal actuales antes de traer del POS). Se le respondió a Lautaro en el pedido #15 para que lo pruebe en testing."
+  }
+]
