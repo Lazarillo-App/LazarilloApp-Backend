@@ -1,0 +1,8 @@
+[
+  {
+    "clave": "2026-12-18-guia-mejorar-regla",
+    "tipo": "guia_parche",
+    "buscar": "Si la salida rápida no escala, se avisa y se propone la que sí, con\nel costo de cada una.\n",
+    "reemplazar": "Si la salida rápida no escala, se avisa y se propone la que sí, con\nel costo de cada una.\n\nUna regla que falla en un caso se mejora, no se descarta (Diego 18/12/2026):\ncuando una regla definida no sirve para algún caso (ej.: la memoria de\npagadores con «PAYWAVEVISA», que no es una persona), antes de excluir el caso\no tirar la regla se busca mejorarla con más campos de la fuente (ahí: los\núltimos 4 de la tarjeta, el CUIL o el mail del que paga). Se mira qué otros\ncampos trae el dato real, se mide si identifican mejor y se propone la regla\nmejorada con esos números.\n"
+  }
+]
