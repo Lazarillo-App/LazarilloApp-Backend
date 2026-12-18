@@ -176,7 +176,9 @@ module.exports = { OPC, moda, precioDeLista, vueltas, cambiosDelCanal, reconstru
 /**
  * Ventanas de aumento leídas del historial de precios (Diego 17/12/2026: mirar el precio de cada
  * producto, no el promedio cobrado). Para cada semana candidata w (lunes) y cada artículo vendido en
- * las 8 semanas anteriores: rel = precio el domingo de la semana w+1 / precio el domingo anterior a w.
+ * las 8 semanas anteriores: rel = precio 4 semanas después (w+27) / precio el domingo anterior a w.
+ * Cuatro semanas porque los locales no cambian toda la carta el mismo día (calibrado con el Bar y
+ * Comercio, dic-25 a nov-26: marca las mismas fechas que se ven en los precios de lista).
  * Devuelve las mismas ventanas que usa detectarSemanas ({ semana, grupo, n, suben, variacion }) y,
  * por semana, la fracción de artículos que subieron de precio dentro de esa semana.
  *  articulos: [{ codigo, grupo, historial: [{ fecha, precio_anterior, precio_nuevo }], actual,
@@ -187,7 +189,7 @@ function ventanasDesdeHistorial(semanas, articulos) {
   const subenSemanal = new Map();
   for (const w of semanas) {
     const antes = sumarDias(w, -1);
-    const despues = sumarDias(w, 13);
+    const despues = sumarDias(w, 27);
     const finSemana = sumarDias(w, 6);
     const porGrupo = new Map();
     let total = 0; let subenEnLaSemana = 0;
@@ -216,7 +218,9 @@ function medir(xs) {
   const sp = xs.reduce((s, x) => s + x.peso, 0);
   return {
     n: xs.length,
-    suben: xs.filter((x) => x.rel > 1.005).length / xs.length,
+        // Parte de lo vendido (no de la cantidad de artículos) que subió: con el historial se ven también
+    // los artículos chicos que no cambiaron, y un aumento de carta mueve sobre todo a los que más se venden.
+    suben: xs.filter((x) => x.rel > 1.005).reduce((s, x) => s + x.peso, 0) / sp,
     variacion: Math.exp(xs.reduce((s, x) => s + x.peso * Math.log(x.rel), 0) / sp) - 1,
   };
 }
@@ -231,7 +235,7 @@ function medirDesdeHistorial(w, articulos) {
     const peso = a.peso(w);
     if (!(peso > 0) || !a.cubierto(w)) continue;
     const p0 = precioEnFecha(a.historial, sumarDias(w, -1), a.actual);
-    const p1 = precioEnFecha(a.historial, sumarDias(w, 13), a.actual);
+    const p1 = precioEnFecha(a.historial, sumarDias(w, 27), a.actual);
     if (!(p0 > 0) || !(p1 > 0) || p1 / p0 < 0.7 || p1 / p0 > 1.6) continue;
     todos.push({ peso, rel: p1 / p0 });
   }
