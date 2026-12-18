@@ -114,7 +114,7 @@ async function detectarAumentosHistorial({ hoy = new Date(Date.now() - 3 * 3600 
     const nuevos = [];
     for (const f of fechas) {
       const { pct, detalle } = medirDesdeHistorial(f, datos.articulos);
-      const provisorio = dias(f, hoy) < 7; // los precios de la semana del aumento todavía pueden cambiar
+      const provisorio = dias(f, hoy) < 28; // todavía no pasaron las 4 semanas que se miran después
       medidos.push({ fecha: f, pct, detalle, provisorio });
       if (dryRun) continue;
       const det = JSON.stringify({ ...detalle, fuente: 'historial' });
