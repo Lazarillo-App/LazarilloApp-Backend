@@ -13,6 +13,7 @@
 const { sql, db } = require('../db');
 const { buildPivotConditions, filtroSucursalSql, rangoAnio } = require('./query-builders');
 const { fuenteCompras } = require('./fuente-compras');
+const { copiasExcluidas } = require('./duplicados');
 const { toNumber } = require('./pivot-utils');
 const { MONTH_IDXS } = require('./constants');
 const { proyectarMes, debeProyectar, METODOS } = require('./proyeccion');
@@ -141,7 +142,7 @@ async function obtenerProyeccion({ businessId, params }) {
 // Variable = importe × % de equilibrio_variables (el del concepto manda sobre el de su rubro).
 async function obtenerEquilibrio({ organizationId, businessId, year, sucursal }) {
   if (!year) throw new ErrorDatos("Datos inválidos");
-  const cond = sql.join(buildPivotConditions({ year, tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true }), " AND ");
+  const cond = sql.join(buildPivotConditions({ year, tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true, excluirRowIds: await copiasExcluidas({ businessId, organizationId }) }), " AND ");
   const filas = await db.many(sql`
     SELECT EXTRACT(MONTH FROM COALESCE(c."fechaManual", c.fecha))::int AS mes,
            TRIM(CASE WHEN vc.pct IS NOT NULL THEN cc.nombre ELSE rc.nombre END) AS nombre,
@@ -187,7 +188,7 @@ async function obtenerEquilibrioVariables({ organizationId, businessId, anio, me
   const iso = (d) => d.toISOString().slice(0, 10);
   const fecha = sql`COALESCE(c."fechaManual", c.fecha)`;
   const imp = sql`COALESCE(c."importeManual", c.importe)`;
-  const cond = sql.join(buildPivotConditions({ tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true }), " AND ");
+  const cond = sql.join(buildPivotConditions({ tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true, excluirRowIds: await copiasExcluidas({ businessId, organizationId }) }), " AND ");
   const gastos = await db.many(sql`
     SELECT TRIM(rc.codigo) AS "rubroCodigo", TRIM(COALESCE(rc.nombre, 'Sin rubro')) AS rubro,
            TRIM(cc.codigo) AS codigo, TRIM(cc.nombre) AS nombre,
@@ -320,6 +321,7 @@ function diferenciaVacia() {
 async function sumComprasPorMes({ organizationId, businessId, anio, sucursal, visibilidadCol }) {
   const where = sql.join(buildPivotConditions({
     year: anio, tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true, visibilidadCol,
+    excluirRowIds: await copiasExcluidas({ businessId, organizationId }),
   }), " AND ");
   const rows = await db.many(sql`
     SELECT
@@ -602,7 +604,7 @@ async function obtenerRangoAnios({ businessId, sucursal }) {
 async function obtenerAnual({ organizationId, businessId, anio, sucursal }) {
   if (!anio) throw new ErrorDatos("Datos inválidos");
   const condV = sql.join(buildPivotConditions({ year: anio, tableAlias: "v", hasFechaManual: false, businessId, sucursal }), " AND ");
-  const condC = sql.join(buildPivotConditions({ year: anio, tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true }), " AND ");
+  const condC = sql.join(buildPivotConditions({ year: anio, tableAlias: "c", businessId, sucursal, filterRubrosOcultos: true, excluirRowIds: await copiasExcluidas({ businessId, organizationId }) }), " AND ");
   const [ventas, rubros] = await Promise.all([
     db.many(sql`
       -- Primero por ticket (día + comprobante) y después por mes: 4 veces más rápido que COUNT(DISTINCT …)
@@ -736,7 +738,7 @@ async function obtenerHistorico({ businessId, sucursal }) {
 async function obtenerResumenMes({ organizationId, businessId, anio, mes, sucursal }) {
   if (!anio || !mes || mes > 12) throw new ErrorDatos("Datos inválidos");
   const condV = sql.join(buildPivotConditions({ year: anio, tableAlias: "v", hasFechaManual: false, businessId, sucursal, months: [mes] }), " AND ");
-  const condC = sql.join(buildPivotConditions({ year: anio, tableAlias: "c", businessId, sucursal, months: [mes], filterRubrosOcultos: true }), " AND ");
+  const condC = sql.join(buildPivotConditions({ year: anio, tableAlias: "c", businessId, sucursal, months: [mes], filterRubrosOcultos: true, excluirRowIds: await copiasExcluidas({ businessId, organizationId }) }), " AND ");
   const [ventas, rubros] = await Promise.all([
     db.one(sql`SELECT SUM(COALESCE(v."importeManual", v.importe))::float8 AS total FROM gestion_ventas v WHERE ${condV}`),
     db.many(sql`
@@ -759,7 +761,8 @@ async function obtenerResumenMes({ organizationId, businessId, anio, mes, sucurs
 // Diego 10/12/2026). El cálculo vive en gastos-estacional.js; lo usan el Panel y el celular.
 async function obtenerGastosEstacional(p) {
   if (!p.anio || !p.mes || p.mes > 12) throw new ErrorDatos("Datos inválidos");
-  return require('./gastos-estacional').obtenerGastosEstacional(p, { sql, db, buildPivotConditions, fuenteCompras, joinsConcepto });
+  const excluirRowIds = await copiasExcluidas({ businessId: p.businessId, organizationId: p.organizationId });
+  return require('./gastos-estacional').obtenerGastosEstacional({ ...p, excluirRowIds }, { sql, db, buildPivotConditions, fuenteCompras, joinsConcepto });
 }
 
 // Food cost del mes en curso con LA MISMA proyección que Artículos (Diego 23/11/2026: «las proyecciones

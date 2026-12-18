@@ -93,6 +93,7 @@ function buildPivotConditions({
   importeQuery,
   filterRubrosOcultos = false,
   visibilidadCol = "visibleEnDashboard",
+  excluirRowIds,
 }) {
   const fechaExpr = hasFechaManual
     ? sql`COALESCE(${sql.raw(t)}."fechaManual", ${sql.raw(t)}.fecha)`
@@ -150,6 +151,9 @@ function buildPivotConditions({
     const cond = importeCondition(t, importeQuery);
     if (cond) conditions.push(cond);
   }
+  // Registros duplicados (18/12/2026): la misma factura cargada a dos proveedores suma una sola vez.
+  // Los rowId de las copias que no cuentan los calcula duplicados.js (copiasExcluidas).
+  if (excluirRowIds?.length) conditions.push(sql`NOT (${sql.raw(t)}."rowId" = ANY(${excluirRowIds}::text[]))`);
   return conditions;
 }
 
