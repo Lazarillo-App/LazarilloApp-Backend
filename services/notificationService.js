@@ -51,8 +51,8 @@ const ALLOWED_TYPES = new Set([
   'cucina_conectado', 'cucina_desconectado', 'cucina_sincronizado', 'cucina_vencido',
   // Waitry (07/12/2026)
   'waitry_conectado', 'waitry_desconectado', 'waitry_sincronizado', 'waitry_vencido',
-  // Inteligencia Artificial BYOK (10/12/2026)
-  'ia_config',
+  // Inteligencia Artificial BYOK (10/12/2026) y Conector de IA MCP (#243, 17/12/2026)
+  'ia_config', 'mcp_ia_conectada', 'mcp_ia_desconectada', 'mcp_permiso_ia',
   // Avisos ABM genéricos (#51) y aumentos de precios borrados con Deshacer (#10)
   'abm', 'aumento_borrado',
 ]);
