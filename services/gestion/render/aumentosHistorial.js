@@ -235,8 +235,15 @@ function programar() {
   setTimeout(async () => {
     try {
       await require('../../historialPrecios/reconstruccion').reconstruirPendientes();
-      const r = await corregirAvisos();
-      for (const x of r) if (!x.sinHistorial) await require('./canastaLog').registrar(x.businessId, x.branchId).catch((e) => console.error('[aumentos] canasta', e?.message || e));
+      await corregirAvisos();
+      // Lo que muestra la Canasta de cada lugar, en el log (solo lee).
+      const { rows: lugares } = await pool.query(
+        `SELECT DISTINCT o.business_id::int AS b, o.branch_id FROM gestion_render_origenes o
+          WHERE o.activo AND EXISTS (SELECT 1 FROM articulo_precio_reconstruccion r WHERE r.business_id = o.business_id)`);
+      for (const l of lugares) {
+        await require('./canastaLog').registrar(l.b, l.branch_id == null ? null : Number(l.branch_id))
+          .catch((e) => console.error(`[aumentos] canasta negocio ${l.b}`, e?.message || e));
+      }
     } catch (e) {
       console.error('[aumentos] corrección', e?.message || e);
     }
