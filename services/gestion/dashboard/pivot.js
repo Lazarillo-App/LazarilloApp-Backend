@@ -13,6 +13,7 @@ const { buildPivotConditions, rubroVisibleSql } = require('./query-builders');
 const { buildComposicion, buildComposicionPorProveedor } = require('./apertura-composicion');
 const { buildPivotDataByProveedor } = require('./pivot-por-proveedor');
 const { fuenteCompras } = require('./fuente-compras');
+const { copiasExcluidas } = require('./duplicados');
 
 // Empleado con nombre Y apellido para mostrar (Diego 29/10/2026): la compra de un sueldo trae
 // en c.proveedor solo el nombre ("Diego"); si coincide con el empleado de ese código y PDV se
@@ -47,7 +48,9 @@ async function obtenerPivot({ organizationId, businessId, params }) {
   const visibilidadCol = vista === "resultados" ? "visibleEnResultados" : "visibleEnDashboard";
   const maestros = joinsMaestros(organizationId, businessId);
 
-  const conditions = buildPivotConditions({ year, tableAlias: "c", businessId, sucursal, months, dias, rubroCodigo, conceptoCodigo, proveedorId, observacionQuery, importeQuery, filterRubrosOcultos: true, visibilidadCol });
+  // Las copias de una factura cargada dos veces no suman (sector Registros duplicados, duplicados.js).
+  const excluirRowIds = await copiasExcluidas({ businessId, organizationId });
+  const conditions = buildPivotConditions({ year, tableAlias: "c", businessId, sucursal, months, dias, rubroCodigo, conceptoCodigo, proveedorId, observacionQuery, importeQuery, filterRubrosOcultos: true, visibilidadCol, excluirRowIds });
   const where = sql.join(conditions, " AND ");
 
   // La composición del tooltip SIEMPRE muestra el reparto completo, aunque el
@@ -58,7 +61,7 @@ async function obtenerPivot({ organizationId, businessId, params }) {
   // mismo local, así que mirando Canchas el tooltip mostraba el reparto de las compras del Bar.
   // En Lazarillo son negocios distintos de la misma organización: se acota por la organización
   // de origen (las reglas de apertura solo reparten dentro de una organización).
-  const conditionsComposicion = buildPivotConditions({ year, tableAlias: "c", scopePropio: true, businessId, months, dias, rubroCodigo, conceptoCodigo, proveedorId, observacionQuery, importeQuery, filterRubrosOcultos: true, visibilidadCol });
+  const conditionsComposicion = buildPivotConditions({ year, tableAlias: "c", scopePropio: true, businessId, months, dias, rubroCodigo, conceptoCodigo, proveedorId, observacionQuery, importeQuery, filterRubrosOcultos: true, visibilidadCol, excluirRowIds });
   conditionsComposicion.push(sql`c.business_id_origen IN (SELECT b.id FROM app_businesses b WHERE b.organization_id = ${organizationId})`);
   const whereComposicion = sql.join(conditionsComposicion, " AND ");
 

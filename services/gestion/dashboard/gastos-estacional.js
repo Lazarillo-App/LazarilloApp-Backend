@@ -110,14 +110,14 @@ const CLASE = `CASE
   WHEN n ~* 'aporte|contribuc|cargas? social|sindic|l\\.?r\\.?t|\\mart\\M|\\m931\\M|utedyc|seguro colectivo' THEN 'carga'
   ELSE 'otro' END`;
 
-async function obtenerGastosEstacional({ organizationId, businessId, anio, mes, sucursal }, deps) {
+async function obtenerGastosEstacional({ organizationId, businessId, anio, mes, sucursal, excluirRowIds }, deps) {
   const { sql, db, buildPivotConditions, fuenteCompras, joinsConcepto } = deps;
   const t0 = anio * 12 + (mes - 1);
   const desde = `${clave(t0 - 27)}-01`;
   const hasta = `${clave(t0)}-01`;
   const fecha = sql`COALESCE(c."fechaManual", c.fecha)`;
   const cond = sql.join([
-    ...buildPivotConditions({ tableAlias: 'c', businessId, sucursal, filterRubrosOcultos: true }),
+    ...buildPivotConditions({ tableAlias: 'c', businessId, sucursal, filterRubrosOcultos: true, excluirRowIds }),
     sql`${fecha} >= ${desde}::date`, sql`${fecha} < ${hasta}::date`,
   ], ' AND ');
   const filas = await db.many(sql`

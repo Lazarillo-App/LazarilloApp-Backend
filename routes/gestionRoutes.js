@@ -13,6 +13,7 @@ const { obtenerPivotVentas } = require('../services/gestion/dashboard/pivot-vent
 const api = require('../services/gestion/dashboard/resultados-api');
 const busqueda = require('../services/gestion/dashboard/busqueda-api');
 const detalle = require('../services/gestion/dashboard/detalle-api');
+const duplicados = require('../services/gestion/dashboard/duplicados');
 const carga = require('../services/gestion/carga-api');
 const pagos = require('../services/gestion/pagos-api');
 const sinRubro = require('../services/gestion/dashboard/sin-rubro-api');
@@ -141,6 +142,9 @@ router.get('/dashboard/recurrentes', responder((req) => api.obtenerRecurrentes(a
 router.get('/dashboard/recurrentes/clientes', responder((req) => api.clientesDelPos(ambito(req))));
 router.put('/dashboard/recurrentes', responder((req) =>
   api.guardarRecurrentes({ ...ambito(req), body: req.body, actorUserId: req.user?.id })));
+// Registros duplicados del estado de resultados (Diego 18/12/2026): facturas cargadas dos veces.
+router.get('/dashboard/duplicados', responder((req) =>
+  duplicados.obtenerDuplicados({ ...ambito(req), year: entero(paramsDe(req), 'year') })));
 router.get('/dashboard/equilibrio', responder((req) =>
   api.obtenerEquilibrio({ ...ambito(req), year: entero(paramsDe(req), 'year') })));
 router.get('/dashboard/equilibrio/variables', responder((req) =>

@@ -16,6 +16,7 @@ const { z } = require('zod');
 const { sql, db } = require('../db');
 const { buildDateRange, filtroSucursalSql, importeCondition, observacionCondition, rubroVisibleSql, sinRubroVisibleSql } = require('./query-builders');
 const { fuenteCompras } = require('./fuente-compras');
+const { copiasExcluidas } = require('./duplicados');
 const { recortarConHasMore } = require('./recortar-has-more');
 const { reshapeDetalle } = require('./reshape-detalle');
 const { monthsParam, diasParam, parseObservacionQuery, parseImporteQuery } = require('./params');
@@ -120,7 +121,7 @@ const aFila = (r) => ({
 // Alias: c (fuente), p (proveedores), cc_ef / rc_ef / rv (concepto y rubro efectivos y su visibilidad).
 function buildDetalleConditions({
   businessId, sucursal, year, mes, meses, proveedorId, proveedorTexto, codigo, sinProveedor,
-  rubroCodigo, conceptoCodigo, observacionQuery, importeQuery, historico = false, dias,
+  rubroCodigo, conceptoCodigo, observacionQuery, importeQuery, historico = false, dias, excluirRowIds,
 }) {
   const { fechaStart, fechaEnd } = buildDateRange(year, mes);
   const conditions = [
@@ -171,6 +172,7 @@ function buildDetalleConditions({
     const cond = importeCondition("c", importeQuery);
     if (cond) conditions.push(cond);
   }
+  if (excluirRowIds?.length) conditions.push(sql`NOT (c."rowId" = ANY(${excluirRowIds}::text[]))`);
   return conditions;
 }
 
@@ -293,6 +295,9 @@ async function obtenerDetalleCompras({ organizationId, businessId, sucursal, sp 
   const proveedorTextoRaw = sp.get("proveedorTexto");
   const condiciones = buildDetalleConditions({
     businessId, sucursal, year,
+    // Igual que el pivot: las copias de una factura repetida no suman (duplicados.js). Abrir una
+    // copia por su rowId (rama de arriba) sigue mostrándola.
+    excluirRowIds: await copiasExcluidas({ businessId, organizationId }),
     mes: mesValido(sp.get("mes")),
     meses: monthsParam.safeParse(sp.get("months")).data,
     dias: diasParam.safeParse(sp.get("dias")).data,
