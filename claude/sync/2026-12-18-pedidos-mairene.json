@@ -1,0 +1,23 @@
+[
+  {
+    "clave": "2026-12-18-pedido-mairene-nano",
+    "tipo": "tarea",
+    "titulo": "Nano (POS Núcleo IT sin API): buscar la contraseña de la base SQL en los otros dos locales",
+    "modulo": "conexiones",
+    "prioridad": "normal",
+    "asignado_a": 4,
+    "solicitante_id": 2,
+    "detalle": "Pedido de Diego a Mairene (18/12/2026). Nano, amigo de Martín, tiene 3 locales con POS Núcleo IT, que no tiene API: para traer las ventas hay que entrar a la base SQL de cada local. Mairene ya miró uno (17/12); falta buscar la contraseña de la base en los otros dos."
+  },
+  {
+    "clave": "2026-12-18-pedido-mairene-renato",
+    "tipo": "tarea",
+    "titulo": "Renato: unir sus 174 recetas a los artículos que vende su POS",
+    "modulo": "recetas",
+    "prioridad": "normal",
+    "asignado_a": 4,
+    "solicitante_id": 2,
+    "business_id": 231,
+    "detalle": "Pedido de Diego a Mairene (18/12/2026): «Tiene 174 recetas, pero ninguna está unida a lo que vende su POS: las ventas llegan con otros números de artículo». Sin esa unión no hay ventas por receta, food cost teórico ni consumo de insumos."
+  }
+]
