@@ -183,7 +183,7 @@ BEGIN
              v.branch_id AS sucursal_id,
              COALESCE(b.name, 'Principal') AS sucursal,
              COALESCE(v."importeManual", v.importe) AS venta_total,
-             COALESCE(v.cub, 0) AS cubiertos
+             CASE WHEN v.cub ~ '^\s*\d+(\.\d+)?\s*$' THEN TRIM(v.cub)::numeric ELSE 0 END AS cubiertos
         FROM public.gestion_ventas v
         LEFT JOIN public.app_branches b ON b.id = v.branch_id
        WHERE current_setting('lazarillo.mcp_can_see_ventas', true) = '1'

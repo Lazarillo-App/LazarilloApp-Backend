@@ -246,7 +246,7 @@ async function ventasPorPeriodo(baseCtx, args = {}, db = pool) {
             COALESCE(b.name, 'Principal') AS sucursal_nombre,
             COUNT(DISTINCT v.fecha::date)::int AS dias_con_venta,
             COALESCE(SUM(COALESCE(v."importeManual", v.importe)), 0)::float8 AS venta_total,
-            COALESCE(SUM(COALESCE(v.cub, 0)), 0)::float8 AS cubiertos,
+            COALESCE(SUM(CASE WHEN v.cub ~ '^\s*\d+(\.\d+)?\s*$' THEN TRIM(v.cub)::numeric ELSE 0 END), 0)::float8 AS cubiertos,
             COUNT(*)::int AS registros
        FROM gestion_ventas v
        LEFT JOIN app_branches b ON b.id = v.branch_id
