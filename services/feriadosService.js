@@ -72,15 +72,22 @@ async function zonaDe(businessId, db = pool) {
  */
 async function feriadosDe(businessId, { desde = null, hasta = null, sucursal } = {}, db = pool) {
   const zona = await zonaDe(businessId, db);
+  // Con «Todas» (sucursal undefined) en un negocio de UNA sola sucursal, lo propio de esa sucursal
+  // (eventos, días y turnos cerrados) también vale (19/12/2026: los cierres no llegaban a la proyección).
+  let propiasDe = sucursal;
+  if (sucursal === undefined) {
+    const { rows: b } = await db.query('SELECT count(*)::int AS n FROM app_branches WHERE business_id = $1', [businessId]);
+    if ((b[0]?.n || 0) <= 1) propiasDe = null;
+  }
   const [her, { rows: prop }] = await Promise.all([
     heredados(zona, desde, hasta, db),
     db.query(
-      `SELECT to_char(fecha,'YYYY-MM-DD') AS fecha, tipo, nombre, fijo
+      `SELECT to_char(fecha,'YYYY-MM-DD') AS fecha, tipo, nombre, fijo, turnos, branch_id AS "branchId"
          FROM rrhh_fechas
         WHERE business_id = $1
           AND ($2::date IS NULL OR fecha >= $2::date) AND ($3::date IS NULL OR fecha <= $3::date)
           AND (compartida OR ($4::boolean AND branch_id IS NOT DISTINCT FROM $5::bigint))`,
-      [businessId, desde, hasta, sucursal !== undefined, typeof sucursal === 'number' ? sucursal : null]
+      [businessId, desde, hasta, propiasDe !== undefined, typeof propiasDe === 'number' ? propiasDe : null]
     ),
   ]);
   const porFecha = new Map(her.map((h) => [h.fecha, h]));
@@ -89,10 +96,78 @@ async function feriadosDe(businessId, { desde = null, hasta = null, sucursal } =
   // 20/11/2026) no cuenta dos veces: manda el heredado. Eventos, cerrados y vísperas sí pisan.
   for (const p of prop) {
     if (p.tipo === 'no_aplica' || (p.tipo === 'feriado' && heredadas.has(p.fecha))) continue;
-    porFecha.set(p.fecha, { fecha: p.fecha, tipo: p.tipo, nombre: p.nombre, fijo: !!p.fijo, heredado: false });
+    porFecha.set(p.fecha, { fecha: p.fecha, tipo: p.tipo, nombre: p.nombre, fijo: !!p.fijo, heredado: false,
+      ...(p.tipo === 'cerrado' && Array.isArray(p.turnos) && p.turnos.length ? { turnos: p.turnos.map(Number), branchId: p.branchId } : {}) });
   }
   for (const p of prop) if (p.tipo === 'no_aplica') porFecha.delete(p.fecha);
   return [...porFecha.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+/**
+ * Cierres por turno (Diego 19/12/2026): a cada fecha 'cerrado' con `turnos` le agrega `queda` = la parte
+ * de la venta de ese día que SIGUE (0 = cerrado entero). Vale lo que suelen vender esas franjas: la hora
+ * de cada venta del POS en las 8 semanas anteriores, el mismo día de la semana. La franja de un turno va
+ * de su entrada a la del siguiente del mismo espacio (lo de después de medianoche es del último). Si el
+ * POS no trae la hora (o es siempre la misma), se reparte parejo entre los turnos del espacio.
+ * Devuelve las fechas nuevas (no toca las que recibe).
+ */
+async function conCierres(businessId, fechas, { sucursal } = {}, db = pool) {
+  const parciales = (fechas || []).filter((f) => f.tipo === 'cerrado' && Array.isArray(f.turnos) && f.turnos.length);
+  if (!parciales.length) return fechas || [];
+  const ids = [...new Set(parciales.flatMap((f) => f.turnos))];
+  const { rows: tr } = await db.query(
+    `SELECT t.id, t.espacio_id AS "espacioId", t.entrada, t.nombre, t.orden
+       FROM rrhh_turnos t JOIN rrhh_espacios e ON e.id = t.espacio_id
+      WHERE e.business_id = $1 AND t.espacio_id IN (SELECT espacio_id FROM rrhh_turnos WHERE id = ANY($2::int[]))
+      ORDER BY t.espacio_id, t.orden, t.id`, [businessId, ids]
+  );
+  const porEspacio = new Map();
+  for (const t of tr) { if (!porEspacio.has(t.espacioId)) porEspacio.set(t.espacioId, []); porEspacio.get(t.espacioId).push(t); }
+  const aMin = (h) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(h || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  // Franjas [desde, hasta) en minutos del día por turno; la última sigue hasta la primera del día siguiente.
+  const franjas = new Map();
+  for (const lista of porEspacio.values()) {
+    const conHora = lista.map((t) => ({ ...t, min: aMin(t.entrada) })).filter((t) => t.min != null).sort((a, b) => a.min - b.min);
+    conHora.forEach((t, i) => franjas.set(t.id, { desde: t.min, hasta: i + 1 < conHora.length ? conHora[i + 1].min : conHora[0].min + 1440, espacio: t.espacioId, n: lista.length }));
+    for (const t of lista) if (!franjas.has(t.id)) franjas.set(t.id, { desde: null, hasta: null, espacio: t.espacioId, n: lista.length });
+  }
+  // Ventas por hora de las 8 semanas antes de la fecha (o de hoy, si es futura), mismo día de semana.
+  const hoy = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+  const salida = [];
+  const cache = new Map();
+  for (const f of fechas) {
+    if (!parciales.includes(f)) { salida.push(f); continue; }
+    const tur = f.turnos.map((id) => franjas.get(id)).filter(Boolean);
+    const total = tur[0]?.n || 0;
+    let queda = total ? Math.max(0, 1 - tur.length / total) : 0;
+    let fuente = 'parejo';
+    if (tur.length && tur.every((t) => t.desde != null)) {
+      const ref = f.fecha < hoy ? f.fecha : hoy;
+      const dow = new Date(`${f.fecha}T12:00:00Z`).getUTCDay();
+      const k = `${ref}|${dow}`;
+      if (!cache.has(k)) {
+        const { rows } = await db.query(
+          `SELECT floor(((hora::numeric) * 1440))::int AS minuto, sum(COALESCE("importeManual", importe))::float AS total
+             FROM gestion_ventas
+            WHERE business_id = $1 AND ($4::boolean IS FALSE OR branch_id IS NOT DISTINCT FROM $5::bigint)
+              AND fecha >= $2::date - 56 AND fecha < $2::date AND extract(dow FROM fecha) = $3
+              AND hora ~ '^0?\.[0-9]+$'
+            GROUP BY 1`, [businessId, ref, dow, sucursal !== undefined, typeof sucursal === 'number' ? sucursal : null]
+        ).catch(() => ({ rows: [] }));
+        cache.set(k, rows);
+      }
+      const rows = cache.get(k);
+      const totalDia = rows.reduce((a, r) => a + (r.total || 0), 0);
+      if (rows.length >= 6 && totalDia > 0) {
+        const en = (min, fr) => (min >= fr.desde && min < fr.hasta) || (min + 1440 >= fr.desde && min + 1440 < fr.hasta);
+        const cerrado = rows.reduce((a, r) => a + (tur.some((fr) => en(r.minuto, fr)) ? r.total : 0), 0);
+        queda = Math.max(0, Math.min(1, 1 - cerrado / totalDia));
+        fuente = 'horas';
+      }
+    }
+    salida.push({ ...f, queda, fuenteCierre: fuente });
+  }
+  return salida;
 }
 
 /* ── caché de los NACIONALES por año, para el código sincrónico («Sin carga» de sueldos) ── */
@@ -161,6 +236,6 @@ async function borrar(id) {
 }
 
 module.exports = {
-  ZONAS, PAISES, paisDe, TIPOS, zonaValida, heredados, visperas, zonaDe, feriadosDe, refrescarNacionales, nacionalesDelAnio,
+  ZONAS, PAISES, paisDe, TIPOS, zonaValida, heredados, visperas, zonaDe, feriadosDe, conCierres, refrescarNacionales, nacionalesDelAnio,
   listar, guardar, borrar,
 };

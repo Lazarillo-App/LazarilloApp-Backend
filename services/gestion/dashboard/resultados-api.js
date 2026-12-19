@@ -103,16 +103,20 @@ async function obtenerProyeccion({ businessId, params }) {
   // Calendario del negocio (RRHH › Cronogramas, Diego 14/11/2026): feriados y vísperas son de todo
   // el negocio; eventos y días cerrados, de la sucursal que se mira (con «Todas», solo lo compartido).
   // Desde el 20/11/2026: calendario único (feriados heredados por zona) + lo propio del negocio.
-  const fechas = await require('../../feriadosService').feriadosDe(businessId, { sucursal }).catch((err) => {
-    console.error("No se pudo leer el calendario para la proyección", err);
-    return [];
-  });
+  // Días o turnos cerrados (19/12/2026): `queda` = parte de la venta del día que sigue (conCierres).
+  const feriadosSvc = require('../../feriadosService');
+  const fechas = await feriadosSvc.feriadosDe(businessId, { sucursal })
+    .then((f) => feriadosSvc.conCierres(businessId, f, { sucursal }))
+    .catch((err) => {
+      console.error("No se pudo leer el calendario para la proyección", err);
+      return [];
+    });
 
   const proyeccion = proyectarMes(
     rows.map((r) => ({ fecha: r.fecha, total: toNumber(r.total), rec: toNumber(r.rec) })),
     ultimo,
     guardadas.map((g) => ({ anio: g.anio, mes: g.mes, metodo: g.metodo, proyeccion: toNumber(g.proyeccion) })),
-    fechas.map((f) => ({ fecha: f.fecha, tipo: f.tipo, nombre: f.nombre, fijo: !!f.fijo })),
+    fechas.map((f) => ({ fecha: f.fecha, tipo: f.tipo, nombre: f.nombre, fijo: !!f.fijo, queda: f.queda })),
     recurrentes.map((r) => ({ cliente: r.cliente, nombre: r.nombre, esperado: r.esperado, ya: r.ya, esteMes: r.esteMes })),
   );
 

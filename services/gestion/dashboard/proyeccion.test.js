@@ -231,3 +231,23 @@ describe('proyectarMes con facturas recurrentes', () => {
     expect(proyectarMes(hasta, '2026-10-12').proyeccion).toBeCloseTo(proyectarMes(hasta, '2026-10-12', [], [], []).proyeccion, 6);
   });
 });
+
+describe("proyectarMes · días y turnos cerrados (19/12/2026)", () => {
+  const todo = serie("2025-09-01", "2026-10-31");
+  const hasta21 = todo.filter((d) => d.fecha <= "2026-10-21");
+  const sinCierre = proyectarMes(hasta21, "2026-10-21").proyeccion;
+  it("un día cerrado que falta en el mes se descuenta entero con el método único", () => {
+    const r = proyectarMes(hasta21, "2026-10-21", [], [{ fecha: "2026-10-24", tipo: "cerrado" }]);
+    expect(r.metodo).toBe("unico");
+    expect(sinCierre - r.proyeccion).toBeCloseTo(BASE_DOW[6], 6); // sábado 24/10
+  });
+  it("un turno cerrado descuenta solo su parte (queda 40% → se pierde el 60%)", () => {
+    const r = proyectarMes(hasta21, "2026-10-21", [], [{ fecha: "2026-10-24", tipo: "cerrado", queda: 0.4 }]);
+    expect(sinCierre - r.proyeccion).toBeCloseTo(BASE_DOW[6] * 0.6, 6);
+  });
+  it("un día cerrado ya pasado no baja el ritmo del mes", () => {
+    const conHueco = hasta21.map((d) => (d.fecha === "2026-10-10" ? { ...d, total: 0 } : d));
+    const r = proyectarMes(conHueco, "2026-10-21", [], [{ fecha: "2026-10-10", tipo: "cerrado" }]);
+    expect(r.proyeccion).toBeCloseTo(sumaMes(todo, "2026-10") - BASE_DOW[6], 6);
+  });
+});

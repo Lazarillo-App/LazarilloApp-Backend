@@ -156,7 +156,7 @@ function estacionalidadDiaria(s, corteMs, cal = null) {
 
 // Núcleo: estimación del cierre del mes de `corteMs` usando solo datos hasta el corte.
 function estimar(s, corteMs, metodo = "semanas", cal = null) {
-  const conCal = metodo === "calendario" && cal ? cal : null;
+  const conCal = cal && (metodo === "calendario" || cal.soloCierres) ? cal : null;
   const F = (ms) => (conCal ? conCal.factor(aFecha(ms), corteMs) : 1);
   const c = new Date(corteMs);
   const anio = c.getUTCFullYear();
@@ -220,9 +220,15 @@ function armarCalendario(s, fechas) {
   if (!fechas || !fechas.length) return null;
   const tipo = new Map(); // fecha → clave
   const nombre = new Map();
+  // Cerrado por turno (19/12/2026): parte de la venta del día que sigue (0 = cerrado entero).
+  const queda = new Map();
   const norm = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const clave = (f) => (f.tipo === "prefer" ? "vispera" : f.tipo === "evento" ? `evento:${norm(f.nombre)}` : f.tipo);
-  const poner = (fecha, f) => { if (!tipo.has(fecha)) { tipo.set(fecha, clave(f)); nombre.set(fecha, f.nombre || null); } };
+  const poner = (fecha, f) => {
+    if (tipo.has(fecha)) return;
+    tipo.set(fecha, clave(f)); nombre.set(fecha, f.nombre || null);
+    if (f.tipo === "cerrado" && Number.isFinite(f.queda) && f.queda > 0) queda.set(fecha, Math.min(1, f.queda));
+  };
   for (const f of fechas) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f.fecha || "")) continue;
     poner(f.fecha, f);
@@ -261,7 +267,7 @@ function armarCalendario(s, fechas) {
   const factorDe = (fecha, corteMs) => {
     const cl = tipo.get(fecha);
     if (!cl) return 1;
-    if (cl === "cerrado") return 0;
+    if (cl === "cerrado") return queda.get(fecha) ?? 0;
     let v = aprender(cl, corteMs);
     // Un evento con poca historia propia usa lo que suelen vender los eventos en general.
     if (v == null && cl.startsWith("evento:")) v = aprenderEventos(corteMs);
@@ -282,7 +288,14 @@ function armarCalendario(s, fechas) {
     cache.set(k, v);
     return v;
   };
-  return { tipo, nombre, factor: factorDe };
+  return { tipo, nombre, factor: factorDe, queda };
+}
+
+// Solo los cierres (días o turnos cerrados): son hechos, no se aprenden. Desde el 19/12/2026 el método
+// único los descuenta siempre (antes solo lo hacía el método «calendario», que ya no se elige).
+function soloCierres(s, fechas) {
+  const c = armarCalendario(s, (fechas || []).filter((f) => f.tipo === "cerrado"));
+  return c ? { ...c, soloCierres: true } : null;
 }
 
 /**
@@ -305,9 +318,10 @@ function proyectarMes(
   const sReal = armarSerie(dias);
   const corteMs = aMs(corte);
   const cal = armarCalendario(s, fechas);
+  const cierres = soloCierres(s, fechas);
   const e = estimar(s, corteMs, "semanas");
   const eMes = estimar(s, corteMs, "dias_mes");
-  const eUnico = estimar(s, corteMs, "unico");
+  const eUnico = estimar(s, corteMs, "unico", cierres);
   const eCal = cal ? estimar(s, corteMs, "calendario", cal) : eUnico;
   const proyecciones = { unico: eUnico.proyeccion, semanas: e.proyeccion, dias_mes: eMes.proyeccion, calendario: eCal.proyeccion };
   if (e.diasTranscurridos >= e.diasMes || e.facturado <= 0) return null;
@@ -344,7 +358,7 @@ function proyectarMes(
     if (bCorte - (VENTANA_DIAS - 1) * DIA_MS < s.primerDia) break;
     const real = sumaRango(s, bInicio, Date.UTC(ba, bm - 1, bDias));
     if (real <= 0) continue;
-    for (const m of METODOS) errBt[m].push(Math.abs((m === "calendario" && !cal ? estimar(s, bCorte, "unico") : estimar(s, bCorte, m, cal)).proyeccion - real) / real);
+    for (const m of METODOS) errBt[m].push(Math.abs((m === "unico" ? estimar(s, bCorte, "unico", cierres) : m === "calendario" && !cal ? estimar(s, bCorte, "unico", cierres) : estimar(s, bCorte, m, cal)).proyeccion - real) / real);
     errR.push(Math.abs(estimar(s, bCorte).reglaDeTres - real) / real);
   }
   const media = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -401,6 +415,7 @@ function proyectarMes(
         tipo: cl.startsWith("evento:") ? "evento" : cl,
         nombre: cal.nombre.get(f) || null,
         factor: cal.factor(f, corteMs),
+        ...(cl === "cerrado" && cal.queda.has(f) ? { parcial: true } : {}),
       });
     }
   }

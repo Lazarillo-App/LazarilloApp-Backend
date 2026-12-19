@@ -324,7 +324,7 @@ async function leerConfig(bizId, branchId = null) {
     ),
     pool.query(
       `SELECT id, to_char(fecha,'YYYY-MM-DD') AS fecha, tipo, nombre,
-              suma_promedio AS "sumaPromedio", fijo, compartida
+              suma_promedio AS "sumaPromedio", fijo, compartida, turnos
        FROM rrhh_fechas
        WHERE business_id=$1 AND (compartida OR branch_id IS NOT DISTINCT FROM $2)
        ORDER BY fecha, compartida`, [bizId, branchId]
@@ -542,13 +542,17 @@ async function putConfig(req, res) {
         const tipo = String(f.tipo || 'feriado');
         const comp = esCompartida(tipo);
         (comp ? diasComp : diasSuc).push(fecha);
+        // Cerrado por turno (19/12/2026): ids de los turnos que cierran; vacío = el día entero.
+        const turnosCierre = tipo === 'cerrado' && Array.isArray(f.turnos)
+          ? [...new Set(f.turnos.map(asInt).filter(Boolean))] : [];
         await client.query(
-          `INSERT INTO rrhh_fechas (business_id, fecha, tipo, nombre, suma_promedio, fijo, compartida, branch_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+          `INSERT INTO rrhh_fechas (business_id, fecha, tipo, nombre, suma_promedio, fijo, compartida, branch_id, turnos)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
            ON CONFLICT (business_id, compartida, (COALESCE(branch_id, 0)), fecha) DO UPDATE
              SET tipo=EXCLUDED.tipo, nombre=EXCLUDED.nombre,
-                 suma_promedio=EXCLUDED.suma_promedio, fijo=EXCLUDED.fijo`,
-          [bizId, fecha, tipo, f.nombre || null, !!f.sumaPromedio, !!f.fijo, comp, comp ? null : branchId]
+                 suma_promedio=EXCLUDED.suma_promedio, fijo=EXCLUDED.fijo, turnos=EXCLUDED.turnos`,
+          [bizId, fecha, tipo, f.nombre || null, !!f.sumaPromedio, !!f.fijo, comp, comp ? null : branchId,
+            turnosCierre.length ? turnosCierre : null]
         );
       }
       await client.query(
