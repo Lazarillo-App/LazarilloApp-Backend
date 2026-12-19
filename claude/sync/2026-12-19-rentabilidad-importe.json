@@ -1,0 +1,12 @@
+[
+  {
+    "clave": "2026-12-19-tarea-rentabilidad-importe",
+    "tipo": "tarea",
+    "titulo": "Rentabilidad (y demás %): mostrar también el importe",
+    "detalle": "Pedido de Diego (19/12/2026): en la evolución de Rentabilidad, mostrar el importe además del %. Hecho para todos los indicadores en %: rentabilidad → resultado, food cost → mercadería, personal, mix (% × ventas del mes). Celular: columna «$ 3,1 M» / «−$ 18,7 M» antes del %; web: línea debajo del mes. Front PR #726.",
+    "modulo": "resultados",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
+  }
+]
