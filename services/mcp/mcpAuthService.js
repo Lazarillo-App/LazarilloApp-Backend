@@ -189,7 +189,8 @@ async function autenticarTokenMcp(rawToken, db = pool) {
   }
   const hash = hashToken(t);
   const { rows } = await db.query(
-    `SELECT c.id, c.user_id, c.business_id, c.nombre, c.cliente, c.token_prefix, c.created_at, c.last_used_at,
+    `SELECT c.id, c.user_id, c.business_id, c.nombre, c.cliente, c.token_prefix,
+            c.created_at, c.last_used_at, c.auth_type, c.access_expires_at,
             u.is_active AS user_active,
             COALESCE(NULLIF(u.display_name, ''), NULLIF(u.name, ''), split_part(u.email, '@', 1)) AS user_name,
             u.email AS user_email
@@ -202,6 +203,9 @@ async function autenticarTokenMcp(rawToken, db = pool) {
   const row = rows[0];
   if (!row) {
     return { ok: false, error: 'token_revocado_o_inexistente', message: 'La conexión de IA no existe o fue desconectada.' };
+  }
+  if (row.access_expires_at && new Date(row.access_expires_at).getTime() <= Date.now()) {
+    return { ok: false, error: 'token_expirado', message: 'El token de acceso expiró. Renovalo con refresh_token.' };
   }
   if (row.user_active === false) {
     return { ok: false, error: 'usuario_inactivo', message: 'El usuario está inactivo.' };
@@ -340,6 +344,7 @@ async function listarConexionesNegocio(businessId, { viewerUserId, verTodas = fa
   const params = verTodas ? [bid] : [bid, Number(viewerUserId)];
   const { rows } = await db.query(
     `SELECT c.id, c.user_id, c.business_id, c.nombre, c.cliente, c.token_prefix,
+            COALESCE(c.auth_type, 'token') AS auth_type,
             c.created_at, c.last_used_at, c.revoked_at,
             COALESCE(NULLIF(u.display_name, ''), NULLIF(u.name, ''), split_part(u.email, '@', 1)) AS usuario_nombre,
             u.email AS usuario_email
@@ -355,6 +360,7 @@ async function listarConexionesNegocio(businessId, { viewerUserId, verTodas = fa
     business_id: Number(r.business_id),
     nombre: r.nombre,
     cliente: r.cliente,
+    auth_type: r.auth_type || 'token',
     token_prefix: r.token_prefix,
     usuario_nombre: r.usuario_nombre,
     usuario_email: r.usuario_email,

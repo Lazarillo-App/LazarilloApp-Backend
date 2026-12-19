@@ -502,17 +502,17 @@ async function foodCostArticulo(baseCtx, args = {}, db = pool) {
   if (recetaIds.length) {
     const { rows: items } = await db.query(
       `SELECT ri.receta_id,
-              COALESCE(i.nombre, ma_ref.nombre, 'Ingrediente') AS nombre,
+              COALESCE(i.nombre, NULLIF(TRIM(ri.nombre_insumo_maxi), ''), 'Ingrediente') AS nombre,
               ri.cantidad::float8 AS cantidad,
               ri.unidad,
               ri.costo_unitario::float8 AS costo_unitario,
               (ri.cantidad * ri.costo_unitario)::float8 AS costo_renglon
          FROM receta_items ri
          LEFT JOIN insumos i ON i.id = ri.insumo_id
-         LEFT JOIN maxi_articles ma_ref ON ma_ref.business_id = $2 AND ma_ref.articulo_id = ri.article_ref_id
         WHERE ri.receta_id = ANY($1::bigint[])
+          AND ri.tipo_costo IS DISTINCT FROM 'nulo'
         ORDER BY (ri.cantidad * ri.costo_unitario) DESC NULLS LAST`,
-      [recetaIds, principalId]
+      [recetaIds]
     );
     for (const it of items) {
       const rid = Number(it.receta_id);
@@ -674,37 +674,36 @@ async function comprasPorProveedor(baseCtx, args = {}, db = pool) {
 
   const limite = Math.max(1, Math.min(50, Math.round(Number(args.limite) || 25)));
   const suc = await resolverSucursal(ctx.businessId, args.sucursal_id, db);
-  const filtroSuc = suc.branchIdFilter === undefined
-    ? ''
-    : suc.branchIdFilter === null
-      ? 'AND p.branch_id IS NULL'
-      : 'AND p.branch_id = $4';
-  const params = suc.branchIdFilter != null
-    ? [ctx.businessId, desde, hasta, suc.branchIdFilter, limite]
-    : [ctx.businessId, desde, hasta, limite];
-  const limParam = suc.branchIdFilter != null ? '$5' : '$4';
+  const params = [ctx.businessId, desde, hasta, limite];
 
   const { rows } = await db.query(
     `WITH base AS (
-       SELECT COALESCE(NULLIF(TRIM(p.proveedor), ''), 'Sin proveedor') AS proveedor,
-              p.comprobante,
-              COALESCE(i.nombre, p.descripcion, 'Insumo') AS insumo,
-              (COALESCE(p.precio_total, p.precio * p.cantidad) * (1 + COALESCE(p.iva_tasa, 0) / 100) + COALESCE(p.imp_int_total, 0))::float8 AS total_con_imp
-         FROM purchase_items p
-         LEFT JOIN insumos i ON i.id = p.insumo_id
-        WHERE p.business_id = $1
-          AND p.fecha BETWEEN $2::date AND $3::date
-          ${filtroSuc}
+       SELECT COALESCE(
+                NULLIF(TRIM(sup.nombre), ''),
+                NULLIF(TRIM(sup.razon_social), ''),
+                CASE WHEN pu.proveedor_id IS NOT NULL THEN 'Proveedor #' || pu.proveedor_id::text ELSE 'Sin proveedor' END
+              ) AS proveedor,
+              split_part(COALESCE(pu.factura_key, ''), '~', 1) AS comprobante,
+              COALESCE(i.nombre, NULLIF(TRIM(pi.referencia), ''), 'Insumo') AS insumo,
+              (COALESCE(pi.precio_total, pi.precio * pi.cantidad, 0)
+                + COALESCE(pi.iva_total_item, 0)
+                + COALESCE(pi.imp_int_total, 0))::float8 AS total_con_imp
+         FROM purchase_items pi
+         LEFT JOIN purchases pu ON pu.id = pi.purchase_id AND pu.business_id = pi.business_id
+         LEFT JOIN suppliers sup ON sup.business_id = pu.business_id AND sup.id = pu.proveedor_id
+         LEFT JOIN insumos i ON i.id = pi.insumo_id
+        WHERE pi.business_id = $1
+          AND pi.fecha BETWEEN $2::date AND $3::date
      ),
      por_prov AS (
        SELECT proveedor,
-              COUNT(DISTINCT comprobante)::int AS comprobantes,
+              COUNT(DISTINCT NULLIF(comprobante, ''))::int AS comprobantes,
               COUNT(*)::int AS renglones,
               COALESCE(SUM(total_con_imp), 0)::float8 AS total_comprado
          FROM base
         GROUP BY proveedor
         ORDER BY total_comprado DESC
-        LIMIT ${limParam}
+        LIMIT $4
      ),
      top_ins AS (
        SELECT proveedor, insumo, COALESCE(SUM(total_con_imp), 0)::float8 AS total,
@@ -796,6 +795,8 @@ module.exports = {
   ErrorAccesoMcp,
   esRubroRrhh,
   resumirGastosPivot,
+  resolverNegocioObjetivo,
+  resolverPrincipalArticulos,
   listarNegocios,
   ventasPorPeriodo,
   articulosMasVendidos,

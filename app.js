@@ -298,8 +298,9 @@ app.use('/api/businesses/:businessId/cucina', require('./routes/cucinaRoutes'));
 app.use('/api/businesses/:businessId/waitry', require('./routes/waitryRoutes'));
 // Inteligencia Artificial BYOK (Google Gemini, 10/12/2026): config, cuotas diarias y herramientas IA.
 app.use('/api/businesses/:businessId/ia', require('./routes/iaClienteRoutes'));
-// Conector de IA (MCP, #243): permisos «Conectar IA» y conexiones activas por negocio.
+// Conector de IA (MCP, #243/#244): permisos «Conectar IA», conexiones activas y autorización OAuth.
 app.use('/api/businesses/:businessId/mcp', require('./routes/mcpRoutes'));
+app.use('/api/mcp/oauth', require('./routes/mcpOAuthRoutes'));
 app.use('/api/businesses/:businessId/arca', require('./routes/arcaRoutes'));
 app.use('/api/businesses/:businessId/produccion', requireFuncion('produccion'), require('./routes/produccionRoutes'));
 app.use('/api/businesses/:businessId/mantenimiento', requireFuncion('mantenimiento'), require('./routes/mantenimientoRoutes'));
