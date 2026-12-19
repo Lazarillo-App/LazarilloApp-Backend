@@ -21,7 +21,7 @@
 // regla de cada KPI y solo multiplica.
 const pool = require('../config/db');
 const { proyectarMes } = require('./gestion/dashboard/proyeccion');
-const { feriadosDe } = require('./feriadosService');
+const { feriadosDe, conCierres } = require('./feriadosService');
 
 const DIA = 864e5;
 const ms = (f) => Date.parse(`${f}T00:00:00Z`);
@@ -145,7 +145,11 @@ async function proyeccionFoodCost({ businessId, rubros = [], branchId = null }) 
          LEFT JOIN insumo_rubros ir ON ir.business_id = i.business_id AND ir.codigo::text = i.rubro
         WHERE pi.business_id = $1 AND pi.fecha >= $2::date AND pi.fecha <= $3::date ${filtroRubro} ${filtroSuc}
         GROUP BY 1`, paramsC).then((r) => r.rows),
-    feriadosDe(businessId, {}).catch(() => []),
+    // Misma sucursal que las ventas: días y turnos cerrados también descuentan acá (19/12/2026).
+    (async () => {
+      const suc = branchId === 'none' ? null : (branchId != null && branchId !== 'all' && Number.isFinite(Number(branchId)) ? Number(branchId) : undefined);
+      return conCierres(businessId, await feriadosDe(businessId, { sucursal: suc }), { sucursal: suc });
+    })().catch(() => []),
   ]);
 
   // Misma fuente que el Panel (Diego 23/11/2026): por día, lo que falta de cada concepto de los rubros
@@ -169,7 +173,7 @@ async function proyeccionFoodCost({ businessId, rubros = [], branchId = null }) 
   let pv = null;
   try {
     pv = proyectarMes(ventas.map((r) => ({ fecha: r.fecha, total: r.total })), corte, [],
-      fechas.map((f) => ({ fecha: f.fecha, tipo: f.tipo, nombre: f.nombre, fijo: !!f.fijo })), []);
+      fechas.map((f) => ({ fecha: f.fecha, tipo: f.tipo, nombre: f.nombre, fijo: !!f.fijo, queda: f.queda })), []);
   } catch (e) { console.error('[foodCostProyeccion] ventas', e.message); }
   const ventasProy = pv?.proyeccion > 0 ? pv.proyeccion : (ventasMes * diasMes) / cerrados;
 

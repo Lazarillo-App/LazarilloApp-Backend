@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-19-manual-crono-cerrado-turnos",
+    "tipo": "manual_seccion",
+    "capitulo": "cronogramas",
+    "seccion": "feriados-y-eventos",
+    "buscar": "deja de contar como feriado, también para la proyección de ventas.",
+    "reemplazar": "deja de contar como feriado, también para la proyección de ventas.\n\n**Cerrado, todo el día o un turno.** Al marcar un día como **Cerrado** elegís **Todo el día** o **Solo** algún turno (por ejemplo, Solo Noche); si es un feriado, tocá **Este día cerramos**. Lo cerrado queda rayado en el cronograma, no suma días ni horas y sale así en la imagen. La **proyección de ventas** de toda la app (Panel, Artículos, food cost, celular) lo descuenta: el día entero cuenta en cero y un turno descuenta lo que suele vender esa franja ese día de la semana, según la hora de las ventas de tu POS (si tu POS no trae la hora, se reparte parejo entre los turnos)."
+  }
+]
