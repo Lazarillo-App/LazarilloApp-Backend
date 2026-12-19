@@ -92,17 +92,21 @@ function generarRefreshTokenOAuth() {
 function metadataRecursoProtegido(req) {
   const resource = urlPublicaMcp(req);
   const origin = baseOriginDe(req);
+  const front = frontendBaseUrl(req);
   return {
     resource,
     authorization_servers: [origin],
     bearer_methods_supported: ['header'],
     scopes_supported: SCOPES_SOPORTADOS,
-    resource_documentation: `${frontendBaseUrl(req)}/manual/conectar-tu-ia`,
+    resource_name: 'Lazarillo (ERP gastronómico)',
+    resource_documentation: `${front}/integraciones/conector-ia`,
+    policy_uri: `${front}/privacidad`,
   };
 }
 
 function metadataServidorOAuth(req) {
   const origin = baseOriginDe(req);
+  const front = frontendBaseUrl(req);
   return {
     issuer: origin,
     authorization_endpoint: `${origin}/mcp/oauth/authorize`,
@@ -115,7 +119,9 @@ function metadataServidorOAuth(req) {
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
     scopes_supported: SCOPES_SOPORTADOS,
-    service_documentation: `${frontendBaseUrl(req)}/manual/conectar-tu-ia`,
+    service_documentation: `${front}/integraciones/conector-ia`,
+    op_policy_uri: `${front}/privacidad`,
+    policy_uri: `${front}/privacidad`,
   };
 }
 

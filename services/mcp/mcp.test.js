@@ -290,12 +290,14 @@ test('OAuth 2.0 helpers: redirect_uri validation, PKCE S256 y discovery metadata
   assert.equal(verificarPkceS256(`${verifier}x`, challenge), false);
   assert.equal(verificarPkceS256('corto', challenge), false);
 
-  // Discovery metadata RFC 9728 + RFC 8414
+  // Discovery metadata RFC 9728 + RFC 8414 (y enlaces públicos para directorio Claude)
   const fakeReq = { protocol: 'https', get: (h) => (h === 'host' ? 'mcp.lazarillo.com.ar' : '') };
   const prm = metadataRecursoProtegido(fakeReq);
   assert.equal(prm.resource, 'https://mcp.lazarillo.com.ar/mcp');
   assert.deepEqual(prm.authorization_servers, ['https://mcp.lazarillo.com.ar']);
   assert.ok(prm.scopes_supported.includes('offline_access'));
+  assert.match(prm.resource_documentation, /\/integraciones\/conector-ia$/);
+  assert.match(prm.policy_uri, /\/privacidad$/);
 
   const asm = metadataServidorOAuth(fakeReq);
   assert.equal(asm.issuer, 'https://mcp.lazarillo.com.ar');
@@ -303,6 +305,8 @@ test('OAuth 2.0 helpers: redirect_uri validation, PKCE S256 y discovery metadata
   assert.equal(asm.token_endpoint, 'https://mcp.lazarillo.com.ar/mcp/oauth/token');
   assert.equal(asm.registration_endpoint, 'https://mcp.lazarillo.com.ar/mcp/oauth/register');
   assert.deepEqual(asm.code_challenge_methods_supported, ['S256']);
+  assert.match(asm.service_documentation, /\/integraciones\/conector-ia$/);
+  assert.match(asm.policy_uri, /\/privacidad$/);
 });
 
 // ---------------------------------------------------------------------------

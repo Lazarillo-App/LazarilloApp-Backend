@@ -305,7 +305,8 @@ function montarRutasMcpHttp(app) {
   // CORS abierto para conectores remotos MCP (Claude / ChatGPT / Gemini / clientes MCP).
   app.use('/mcp', corsAbiertoMcp);
 
-  app.get('/mcp/health', (_req, res) => {
+  app.get('/mcp/health', (req, res) => {
+    const front = oauth.frontendBaseUrl(req);
     res.json({
       ok: true,
       service: 'lazarillo-mcp',
@@ -314,6 +315,10 @@ function montarRutasMcpHttp(app) {
       transport: 'streamable-http',
       oauth: true,
       sql_views: true,
+      directory_ready: true,
+      docs_url: `${front}/integraciones/conector-ia`,
+      privacy_url: `${front}/privacidad`,
+      support_url: 'https://wa.me/5491163989934',
     });
   });
 
