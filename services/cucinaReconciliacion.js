@@ -205,7 +205,7 @@ async function unirDuplicadosCucina(businessId, { dryRun = false, soloExactos = 
         if (vistosOld.has(par.oldId) || vistosNew.has(par.newId)) continue;
         vistosOld.add(par.oldId);
         vistosNew.add(par.newId);
-        cola.push({ oldId: par.oldId, newId: par.newId, mode: 'auto_cucina' });
+        cola.push({ oldId: par.oldId, newId: par.newId, mode: 'auto' });
       }
     }
 
@@ -219,7 +219,7 @@ async function unirDuplicadosCucina(businessId, { dryRun = false, soloExactos = 
       if (!aOld || !aNew || !esImportadoCandidato(aOld) || !esArticuloCucina(aNew)) continue;
       vistosOld.add(oldId);
       vistosNew.add(newId);
-      cola.push({ oldId, newId, mode: 'manual_cucina' });
+      cola.push({ oldId, newId, mode: 'manual' });
     }
 
     if (dryRun) {

@@ -10,7 +10,7 @@
 
 const pool = require('../../config/db');
 
-const NOMBRE = 'renato_cucina_duplicados_20261215';
+const NOMBRE = 'renato_cucina_duplicados_20261218';
 const RENATO_BIZ_ID = 231;
 
 async function correr() {
