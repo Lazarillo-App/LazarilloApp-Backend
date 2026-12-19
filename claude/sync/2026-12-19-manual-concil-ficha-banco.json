@@ -1,0 +1,10 @@
+[
+  {
+    "clave": "2026-12-19-manual-concil-ficha-banco",
+    "tipo": "manual_seccion",
+    "capitulo": "conciliacion-bancaria",
+    "seccion": "conciliar",
+    "buscar": "- Si un ticket **no existió**",
+    "reemplazar": "- En **Cuentas corrientes › Ficha** del cliente vas a ver los **datos del banco** (nombre, CUIL, mail y tarjetas con que paga), sacados de sus pagos de Mercado Pago. En **Pagadores conocidos** podés **reemplazar** uno (⇄, con un buscador entre los pagadores del banco), **agregar** otro (+ Agregar) o **quitarlo** (✕): el que quitás deja de usarse para conciliar esa cuenta y no vuelve a aprenderse; el resto se sigue usando. Cada cambio queda en Notificaciones.\n- Si un ticket **no existió**"
+  }
+]
