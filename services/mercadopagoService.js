@@ -371,9 +371,21 @@ function esPrestamoMp(p) {
   return /^creditos@mercadopago\./i.test(String(p.payer?.email || ''));
 }
 
+// Movimientos internos propios de Mercado Pago (18/12/2026, Comercio 210):
+//   - partition_transfer: movimientos entre la cuenta principal y Reservas/Frascos propios.
+//   - account_fund: fondeos / ingresos de dinero propio desde otro banco a la misma cuenta MP.
+// MP los devuelve con status='approved' y collector.id=cuenta, pero NO son ventas de clientes
+// (y cuando fondean y pasan a reserva el mismo día se duplicaba el monto en los ingresos diarios).
+const OPS_INTERNAS_MP = new Set(['partition_transfer', 'account_fund']);
+function esMovimientoInternoMp(p) {
+  if (!p) return false;
+  return OPS_INTERNAS_MP.has(String(p.operation_type || '').trim().toLowerCase());
+}
+
 function pagoAFila(p) {
   if (!p || p.status !== 'approved') return null;
   if (esPrestamoMp(p)) return null; // un préstamo no es un cobro a conciliar con ventas
+  if (esMovimientoInternoMp(p)) return null; // reservas/frascos y fondeos propios no son ventas
   const imp = Math.round(Number(p.transaction_amount) || 0);
   if (imp <= 0) return null;
   const f = enAR(p.date_approved || p.date_created);
@@ -772,7 +784,7 @@ async function aplicarReporte(businessId, sucursal, desde, hasta, { tokenListo, 
 // mp_pagos (raw). Las filas que leen la conciliación y Movimientos bancarios (banco, egresos,
 // devoluciones) se arman desde ahí: sumar una columna = subir VERSION_FILAS y se rearman todas las
 // filas desde lo guardado, sin volver a pedirle nada a MP (mercadopagoDiario.js).
-const VERSION_FILAS = 7; // 7 (17/12): los préstamos de Mercado Pago salen de los cobros. 6 (09/12): concepto/para qué + comercio/statement_descriptor/items en salidas. 5 (07/12): destinatario y cuenta destino (#184). 4 (15/11): email del pagador. 3 (15/11): cuenta de MP por fila
+const VERSION_FILAS = 8; // 8 (18/12): movimientos internos propios (partition_transfer y account_fund) salen de los cobros. 7 (17/12): los préstamos de Mercado Pago salen de los cobros. 6 (09/12): concepto/para qué + comercio/statement_descriptor/items en salidas. 5 (07/12): destinatario y cuenta destino (#184). 4 (15/11): email del pagador. 3 (15/11): cuenta de MP por fila
 const restarDiasIso = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
 
 /** Saca de lo que manda MP lo que pesa y no sirve (imágenes del QR). */
@@ -971,7 +983,7 @@ function avisarDevoluciones(businessId, filas) {
 }
 
 module.exports = {
-  VERSION_FILAS, esPrestamoMp, rederivarCuenta, traerYGuardar, derivarRango,
+  VERSION_FILAS, esPrestamoMp, esMovimientoInternoMp, rederivarCuenta, traerYGuardar, derivarRango,
   configurado, urlAutorizacion, conectar, estado, desconectar, tokenVigente, filas, usarCuitDeCuenta, vincularProveedor, sincronizarBanco, aplicarReporte,
   // para tests
   _firmarEstado: firmarEstado, _verificarEstado: verificarEstado, _pagoAFila: pagoAFila, _traerCobros: traerCobros, _enAR: enAR,

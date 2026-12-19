@@ -119,3 +119,21 @@ test('préstamo de Mercado Pago: no es un cobro a conciliar ni un cliente', () =
   assert.strictEqual(mp.esPrestamoMp(venta), false);
   assert.notStrictEqual(mp._pagoAFila(venta), null);
 });
+
+test('movimientos internos de Mercado Pago (partition_transfer y account_fund): no son cobros de ventas', () => {
+  const base = { id: 42, status: 'approved', transaction_amount: 1342000, date_created: '2026-12-13T12:00:00.000-03:00' };
+  const reserva = { ...base, operation_type: 'partition_transfer', payer: { email: 'llevalolisto@gmail.com' } };
+  const fondeo = { ...base, operation_type: 'account_fund', description: 'Bank Transfer', payer: { email: 'llevalolisto@gmail.com' } };
+  const transCliente = { ...base, operation_type: 'money_transfer', payment_type_id: 'bank_transfer', transaction_amount: 25000 };
+  const ventaPos = { ...base, operation_type: 'pos_payment', point_of_interaction: { type: 'POINT' }, transaction_amount: 18500 };
+
+  assert.strictEqual(mp.esMovimientoInternoMp(reserva), true);
+  assert.strictEqual(mp._pagoAFila(reserva), null);
+  assert.strictEqual(mp.esMovimientoInternoMp(fondeo), true);
+  assert.strictEqual(mp._pagoAFila(fondeo), null);
+
+  assert.strictEqual(mp.esMovimientoInternoMp(transCliente), false);
+  assert.notStrictEqual(mp._pagoAFila(transCliente), null);
+  assert.strictEqual(mp.esMovimientoInternoMp(ventaPos), false);
+  assert.notStrictEqual(mp._pagoAFila(ventaPos), null);
+});

@@ -124,6 +124,8 @@ async function clientes(businessId) {
         AND COALESCE(m.raw->'point_of_interaction'->>'type', '') <> 'CREDITS'
         AND COALESCE(m.raw->>'description', '') NOT ILIKE '%loan origination%'
         AND COALESCE(m.payer_email, '') NOT ILIKE 'creditos@mercadopago.%'
+        -- ni movimientos internos propios (18/12/2026): Reservas/Frascos y fondeos propios (ver esMovimientoInternoMp)
+        AND COALESCE(m.raw->>'operation_type', '') NOT IN ('partition_transfer', 'account_fund')
         -- ninguna cuenta propia del negocio (con varias por sucursal, una le transfiere a la otra)
         AND m.payer_id NOT IN (SELECT mp_user_id::text FROM integraciones_mercadopago WHERE business_id = $1)
         AND (m.payer_doc IS NULL OR NOT (regexp_replace(m.payer_doc, '\\D', '', 'g') = ANY($2::text[])))
