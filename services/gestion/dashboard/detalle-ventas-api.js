@@ -6,6 +6,8 @@
 // - ?dia=AAAA-MM-DD o ?mes=AAAA-MM; sin ninguno, el último día con todo cargado (ventas y artículos).
 // - ?turno filtra lo que sale de la caja (22). Los artículos no tienen turno: van siempre por día entero.
 // - El descuento viene una sola vez por ticket (en la fila que lleva el total), así que se suma sin duplicar.
+// - ?dtoCobro filtra los descuentos a los tickets cobrados (todo o en parte) con esa forma de pago
+//   (Diego 19/12/2026); con ?solo=descuentos devuelve solo ese bloque, para no pedir todo el detalle.
 'use strict';
 
 const { sql, db } = require('../db');
@@ -97,6 +99,8 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
   const diaP = sp.get('dia');
   const mesP = sp.get('mes');
   const turno = (sp.get('turno') || '').trim() || null;
+  const dtoCobro = (sp.get('dtoCobro') || '').trim().slice(0, 80) || null;
+  const soloDto = sp.get('solo') === 'descuentos';
   if (diaP && !ISO.test(diaP)) throw new ErrorDatos('Día inválido');
   if (mesP && !MES.test(mesP)) throw new ErrorDatos('Mes inválido');
 
@@ -128,6 +132,53 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
   const cub = sql`COALESCE(NULLIF(regexp_replace(COALESCE(v.cub::text, ''), '[^0-9]', '', 'g'), '')::int, 0)`;
   // Filas en 0 a mano (comprobantes anulados, Diego 15/12/2026) no cuentan como ticket ni cubierto.
   const base = sql`FROM gestion_ventas v WHERE ${lugarV} AND ${enRango(desde, hastaExcl)} ${condTurno} AND v."importeManual" IS DISTINCT FROM 0`;
+  // Descuentos por forma de pago: el ticket entra si alguna de sus filas se cobró con esa forma
+  // (un ticket pagado con dos formas aparece en las dos).
+  const baseDto = dtoCobro
+    ? sql`${base} AND (v.fecha::date, v.comprobant) IN (
+            SELECT w.fecha::date, w.comprobant FROM gestion_ventas w
+             WHERE ${filtroSucursalSql('w', businessId, sucursal)} AND w.fecha >= ${desde}::date AND w.fecha < ${hastaExcl}::date
+               AND TRIM(w.cobro) = ${dtoCobro})`
+    : base;
+  const consultasDto = () => [
+    db.many(sql`SELECT COALESCE(NULLIF(TRIM(v.turno), ''), '—') AS turno, SUM(COALESCE(v.descuento, 0))::float8 AS importe
+                ${baseDto} GROUP BY 1 HAVING SUM(COALESCE(v.descuento, 0)) <> 0 ORDER BY 2 DESC`),
+    // Detalle de Revisar (Diego 09/11/2026): cada ticket con descuento (el descuento va una vez por
+    // ticket), con sus formas de pago.
+    db.many(sql`SELECT to_char(v.fecha::date, 'YYYY-MM-DD') AS fecha, TRIM(v.comprobant) AS comprobante,
+                       COALESCE(NULLIF(TRIM(v.turno), ''), '—') AS turno, MAX(TRIM(v.mozo)) AS mozo,
+                       MAX(NULLIF(TRIM(v.mesa), '')) AS mesa, MAX(NULLIF(TRIM(v.hora), '')) AS hora,
+                       SUM(COALESCE(v.descuento, 0))::float8 AS descuento, SUM(${imp})::float8 AS cobrado,
+                       NULLIF(TRIM(MAX(v."nomDto")), '') AS tipo,
+                       string_agg(DISTINCT NULLIF(TRIM(v.cobro), ''), ', ') AS cobro
+                ${baseDto}
+                GROUP BY 1, 2, 3 HAVING SUM(COALESCE(v.descuento, 0)) <> 0
+                ORDER BY 7 DESC LIMIT 300`),
+    db.many(sql`SELECT COALESCE(NULLIF(TRIM(v.mozo), ''), '—') AS mozo, SUM(COALESCE(v.descuento, 0))::float8 AS importe,
+                       COUNT(DISTINCT (v.fecha::date, v.comprobant)) FILTER (WHERE COALESCE(v.descuento, 0) <> 0)::int AS tickets
+                ${baseDto} GROUP BY 1 HAVING SUM(COALESCE(v.descuento, 0)) <> 0 ORDER BY 2 DESC`),
+    // Descuentos por tipo (Diego 10/11/2026): el nombre del descuento de MaxiRest que el kit sube con
+    // el 22 desde esa fecha; lo anterior queda «Sin tipo».
+    db.many(sql`SELECT COALESCE(NULLIF(TRIM(MAX(v."nomDto")), ''), 'Sin tipo') AS tipo,
+                       SUM(COALESCE(v.descuento, 0))::float8 AS importe
+                ${baseDto} GROUP BY v.fecha::date, v.comprobant HAVING SUM(COALESCE(v.descuento, 0)) <> 0`),
+    db.one(sql`SELECT SUM(COALESCE(v.descuento, 0))::float8 AS descuento,
+                      COUNT(DISTINCT (v.fecha::date, v.comprobant)) FILTER (WHERE COALESCE(v.descuento, 0) <> 0)::int AS con_dto
+               ${baseDto}`),
+  ];
+  const armarDto = ([dtoTurno, dtoTickets, dtoMozo, dtoTipo, dtoTot], porCobro) => ({
+    importe: r2(dtoTot?.descuento), tickets: dtoTot?.con_dto ?? 0, cobroElegido: dtoCobro,
+    porTurno: dtoTurno.map((d) => ({ turno: d.turno, importe: r2(d.importe) })),
+    porTipo: (() => {
+      const m = new Map();
+      for (const t of dtoTipo) { const x = m.get(t.tipo) || { tipo: t.tipo, importe: 0, tickets: 0 }; x.importe += t.importe; x.tickets += 1; m.set(t.tipo, x); }
+      return [...m.values()].map((x) => ({ ...x, importe: r2(x.importe) })).sort((a, b) => b.importe - a.importe);
+    })(),
+    porMozo: dtoMozo.map((d) => ({ mozo: d.mozo, importe: r2(d.importe), tickets: d.tickets })),
+    detalle: dtoTickets.map((t) => ({ fecha: t.fecha, comprobante: t.comprobante, turno: t.turno, mozo: t.mozo, mesa: t.mesa, hora: horaTxt(t.hora), descuento: r2(t.descuento), cobrado: r2(t.cobrado), tipo: t.tipo, cobro: t.cobro })),
+    ...(porCobro ? { porCobro: porCobro.map((c) => ({ cobro: c.cobro, importe: r2(c.importe), tickets: c.tickets })) } : {}),
+  });
+  if (soloDto) return { periodo: { tipo, desde, hasta, turno }, descuentos: armarDto(await Promise.all(consultasDto())) };
 
   // Comparación: un día contra el promedio de los últimos 4 iguales (mismo día de la semana, con
   // ventas); un mes contra el anterior (si el mes está en curso, hasta el mismo día).
@@ -149,7 +200,7 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
                            WHERE ${lugarV} ${condTurno} AND ${enRango(dAnt, corte)}`);
       })();
 
-  const [tot, turnos, servicio, cobro, mozos, dtoTurno, dias, comp, pagos, anuladas, dtoTickets, dtoMozo, stock, dtoTipo] = await Promise.all([
+  const [tot, turnos, servicio, cobro, mozos, dias, comp, pagos, anuladas, stock, dtoCobros, dto] = await Promise.all([
     db.one(sql`SELECT SUM(${imp})::float8 AS total, COUNT(DISTINCT (v.fecha::date, v.comprobant))::int AS tickets,
                       SUM(${cub})::int AS cubiertos, SUM(COALESCE(v.descuento, 0))::float8 AS descuento,
                       COUNT(DISTINCT (v.fecha::date, v.comprobant)) FILTER (WHERE COALESCE(v.descuento, 0) <> 0)::int AS con_dto
@@ -165,8 +216,6 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
     db.many(sql`SELECT COALESCE(NULLIF(TRIM(v.mozo), ''), '—') AS mozo, SUM(${imp})::float8 AS importe,
                        COUNT(DISTINCT (v.fecha::date, v.comprobant))::int AS tickets
                 ${base} GROUP BY 1 ORDER BY 2 DESC`),
-    db.many(sql`SELECT COALESCE(NULLIF(TRIM(v.turno), ''), '—') AS turno, SUM(COALESCE(v.descuento, 0))::float8 AS importe
-                ${base} GROUP BY 1 HAVING SUM(COALESCE(v.descuento, 0)) <> 0 ORDER BY 2 DESC`),
     db.many(sql`SELECT to_char(v.fecha::date, 'YYYY-MM-DD') AS fecha, SUM(${imp})::float8 AS importe
                 FROM gestion_ventas v WHERE ${lugarV} ${condTurno}
                  AND ${enRango(`${mesDe}-01`, sumarDias(finDeMes(aM, mM), 1))} GROUP BY 1 ORDER BY 1`),
@@ -188,25 +237,16 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
                        MAX(NULLIF(TRIM(v.hora), '')) AS hora, MAX(NULLIF(TRIM(v.mesa), '')) AS mesa
                 ${base} AND ${imp} < 0
                 GROUP BY 1, 2, 4 ORDER BY 7 DESC`),
-    // Detalle de Revisar (Diego 09/11/2026): cada ticket con descuento (el descuento va una vez por
-    // ticket) y los descuentos por mozo.
-    db.many(sql`SELECT to_char(v.fecha::date, 'YYYY-MM-DD') AS fecha, TRIM(v.comprobant) AS comprobante,
-                       COALESCE(NULLIF(TRIM(v.turno), ''), '—') AS turno, MAX(TRIM(v.mozo)) AS mozo,
-                       MAX(NULLIF(TRIM(v.mesa), '')) AS mesa, MAX(NULLIF(TRIM(v.hora), '')) AS hora,
-                       SUM(COALESCE(v.descuento, 0))::float8 AS descuento, SUM(${imp})::float8 AS cobrado,
-                       NULLIF(TRIM(MAX(v."nomDto")), '') AS tipo
-                ${base}
-                GROUP BY 1, 2, 3 HAVING SUM(COALESCE(v.descuento, 0)) <> 0
-                ORDER BY 7 DESC LIMIT 300`),
-    db.many(sql`SELECT COALESCE(NULLIF(TRIM(v.mozo), ''), '—') AS mozo, SUM(COALESCE(v.descuento, 0))::float8 AS importe,
-                       COUNT(DISTINCT (v.fecha::date, v.comprobant)) FILTER (WHERE COALESCE(v.descuento, 0) <> 0)::int AS tickets
-                ${base} GROUP BY 1 HAVING SUM(COALESCE(v.descuento, 0)) <> 0 ORDER BY 2 DESC`),
     movimientosStock({ businessId, sucursal, desde, hastaExcl, turno }),
-    // Descuentos por tipo (Diego 10/11/2026): el nombre del descuento de MaxiRest que el kit sube con
-    // el 22 desde esa fecha; lo anterior queda «Sin tipo».
-    db.many(sql`SELECT COALESCE(NULLIF(TRIM(MAX(v."nomDto")), ''), 'Sin tipo') AS tipo,
-                       SUM(COALESCE(v.descuento, 0))::float8 AS importe
-                ${base} GROUP BY v.fecha::date, v.comprobant HAVING SUM(COALESCE(v.descuento, 0)) <> 0`),
+    // Formas de pago de los tickets con descuento, para el filtro (Diego 19/12/2026). Las NC/FC que
+    // el 22 deja en «cobro» (el comprobante que anulan) no son formas de pago.
+    db.many(sql`WITH t AS (SELECT SUM(COALESCE(v.descuento, 0)) AS d, array_agg(DISTINCT NULLIF(TRIM(v.cobro), '')) AS cs
+                           ${base} GROUP BY v.fecha::date, v.comprobant HAVING SUM(COALESCE(v.descuento, 0)) <> 0)
+                SELECT x.cobro, SUM(t.d)::float8 AS importe, COUNT(*)::int AS tickets
+                  FROM t, unnest(t.cs) AS x(cobro)
+                 WHERE x.cobro IS NOT NULL AND x.cobro !~* '^(NC|FC)[A-Z]?[[:space:]]'
+                 GROUP BY 1 ORDER BY 2 DESC`),
+    Promise.all(consultasDto()),
   ]);
 
   // Re-facturación de cada anulación (Diego 10/11/2026: «generalmente se re-factura con otro ticket y
@@ -306,17 +346,7 @@ async function obtenerDetalleVentas({ organizationId, businessId, sucursal, sp }
     servicio: servicio.map((s) => ({ tipo: s.tipo, importe: r2(s.importe), tickets: s.tickets, cubiertos: s.cubiertos })),
     cobro: cobro.map((c) => ({ cobro: c.cobro, importe: r2(c.importe), n: c.n })),
     mozos: mozos.map((m) => ({ mozo: m.mozo, importe: r2(m.importe), tickets: m.tickets })),
-    descuentos: {
-      importe: r2(tot?.descuento), tickets: tot?.con_dto ?? 0,
-      porTurno: dtoTurno.map((d) => ({ turno: d.turno, importe: r2(d.importe) })),
-      porTipo: (() => {
-        const m = new Map();
-        for (const t of dtoTipo) { const x = m.get(t.tipo) || { tipo: t.tipo, importe: 0, tickets: 0 }; x.importe += t.importe; x.tickets += 1; m.set(t.tipo, x); }
-        return [...m.values()].map((x) => ({ ...x, importe: r2(x.importe) })).sort((a, b) => b.importe - a.importe);
-      })(),
-      porMozo: dtoMozo.map((d) => ({ mozo: d.mozo, importe: r2(d.importe), tickets: d.tickets })),
-      detalle: dtoTickets.map((t) => ({ fecha: t.fecha, comprobante: t.comprobante, turno: t.turno, mozo: t.mozo, mesa: t.mesa, hora: horaTxt(t.hora), descuento: r2(t.descuento), cobrado: r2(t.cobrado), tipo: t.tipo })),
-    },
+    descuentos: armarDto(dto, dtoCobros),
     anulaciones: {
       importe: r2(anuladas.reduce((s, a) => s + a.importe, 0)), n: anuladas.length,
       detalle: anuladas.map((a) => ({ fecha: a.fecha, comprobante: a.comprobante, anula: a.anula, turno: a.turno, tipo: a.tipo, mozo: a.mozo, hora: horaTxt(a.hora), mesa: a.mesa, importe: r2(a.importe),

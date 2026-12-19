@@ -1,0 +1,20 @@
+[
+  {
+    "clave": "2026-12-19-manual-descuentos-forma-de-pago",
+    "tipo": "manual_seccion",
+    "capitulo": "panel-de-gestion",
+    "seccion": "las-ventas",
+    "buscar": "las cargás con **Cargar ingreso**.",
+    "reemplazar": "las cargás con **Cargar ingreso**.\n\nEn el detalle de un día o de un mes, **Revisar › Descuentos** muestra cada ticket con descuento, por tipo, por turno y por mozo. Arriba, los chips de **Forma de pago** (Efectivo, Transferencia, Cta Cte…) filtran todo a los tickets cobrados con esa forma; el número de cada chip es la cantidad de tickets. Un ticket pagado con dos formas cuenta en las dos. Así se ve, por ejemplo, si un «descuento en efectivo» se terminó cobrando con transferencia."
+  },
+  {
+    "clave": "2026-12-19-tarea-descuentos-forma-de-pago",
+    "tipo": "tarea",
+    "titulo": "Descuentos: filtro por forma de pago (web y celular)",
+    "detalle": "Pedido de Diego (19/12/2026): en Ventas › Revisar › Descuentos, filtrar por forma de pago, en la web y en el celular. Hecho: chips por forma de pago con la cantidad de tickets; el filtro pide solo el bloque de descuentos (?solo=descuentos&dtoCobro=…, 2 ms en la base) y cada ticket muestra con qué se cobró. Un ticket pagado con dos formas cuenta en las dos.",
+    "modulo": "resultados",
+    "prioridad": "normal",
+    "estado": "hecha",
+    "business_id": 147
+  }
+]
