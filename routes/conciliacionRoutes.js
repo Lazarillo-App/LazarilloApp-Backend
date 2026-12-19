@@ -68,7 +68,24 @@ router.get('/maxi', manejar((req) => (req.query.desde
 router.put('/pagadores', manejar(async (req) => {
   const mapa = req.body?.mapa;
   if (!mapa || typeof mapa !== 'object' || Array.isArray(mapa)) return { error: 'mapa_invalido' };
-  return svc.guardarPagadores(bid(req), req.sucursal, mapa);
+  const r = await svc.guardarPagadores(bid(req), req.sucursal, mapa);
+  // Lo que cambió una persona en la ficha del cliente (Diego 18/12/2026: quitar, reemplazar o agregar un pagador
+  // conocido) queda en Notificaciones. Lo que la conciliación aprende sola no avisa.
+  const acciones = Array.isArray(req.body?.acciones) ? req.body.acciones.slice(0, 20) : [];
+  if (acciones.length) {
+    const ns = require('../services/notificationService');
+    const t = (x) => String(x || '').trim().slice(0, 60);
+    acciones.forEach((a) => {
+      const cli = t(a?.cliente); const pag = t(a?.pagador); const nuevo = t(a?.nuevo);
+      const title = a?.tipo === 'quitar' ? `Pagador quitado: ${pag} de ${cli}`
+        : a?.tipo === 'reemplazar' ? `Pagador de ${cli}: ${pag} → ${nuevo}`
+        : a?.tipo === 'agregar' ? `Pagador agregado a ${cli}: ${nuevo}` : null;
+      if (!title || !cli) return;
+      ns.avisarAbm(req, { businessId: bid(req), type: 'conciliacion_pagador', title,
+        message: 'La conciliación lo usa para reconocer los pagos de este cliente.', metadata: { link: '/conciliacion', cliente: cli } });
+    });
+  }
+  return r;
 }));
 
 // Mandar registros a otro PDV (Diego 20/11/2026: «lo tildo y aprieto el PDV donde lo quiero mandar»;
